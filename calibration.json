@@ -1,0 +1,98 @@
+{
+  "1080x2340": {
+    "buddy_icon": [
+      111,
+      2194
+    ],
+    "buddy_interaction": [
+      260,
+      2190
+    ],
+    "first_friend_gift": [
+      366,
+      819
+    ],
+    "friend_profile_close": [
+      545,
+      2175
+    ],
+    "friend_profile_send_gift": [
+      140,
+      1740
+    ],
+    "friends_sort_button": [
+      932,
+      2199
+    ],
+    "friends_tab": [
+      539,
+      135
+    ],
+    "gift_close_button": [
+      540,
+      2195
+    ],
+    "gift_open_button": [
+      540,
+      2013
+    ],
+    "gift_picker_first_option": [
+      235,
+      800
+    ],
+    "gift_picker_send_confirm": [
+      530,
+      1975
+    ],
+    "main_menu_close": [
+      539,
+      1409
+    ],
+    "main_pokeball_menu": [
+      542,
+      2182
+    ],
+    "player_profile": [
+      124,
+      2166
+    ],
+    "profile_close_button": [
+      540,
+      2198
+    ],
+    "reconnect_go_plus": [
+      984,
+      436
+    ],
+    "sort_can_receive_gift": [
+      500,
+      1995
+    ],
+    "view_research": [
+      998,
+      2042
+    ]
+  },
+  "1080x2400": {
+    "first_friend_gift": [
+      154,
+      842
+    ],
+    "friends_sort_button": [
+      932,
+      2259
+    ],
+    "friends_tab": [
+      539,
+      135
+    ],
+    "gift_picker_first_option": [
+      290,
+      716
+    ],
+    "player_profile": [
+      122,
+      2180
+    ]
+  }
+}

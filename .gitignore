@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Runtime output
+logs/
+screenshots/
+
+# Runtime data: gift/roster history, learned caches, local device addresses
+data/
+
+# Per-machine Claude Code settings
+.claude/settings.local.json
+
+# Local secrets (template: .env.example)
+.env
