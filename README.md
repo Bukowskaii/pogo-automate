@@ -1,0 +1,111 @@
+# pogo_automate
+
+*Sends your Pokémon GO gifts and keeps your GO Plus connected, on real Android phones, from a Windows PC.*
+
+[![Ko-Fi](https://img.shields.io/badge/Ko--fi-F16061?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/bukowskaii)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
+
+It looks at the phone's screen over ADB (Android's debugging connection), works out which screen the game is on, and taps like a person would. Nothing is installed on the phone and the game isn't modified.
+
+> **Automating Pokémon GO is against its terms of service, and accounts can be banned for it.** Nothing here promises to be undetectable. Use it at your own risk.
+
+## What works
+
+| Phone | Screen size | Status |
+|---|---|---|
+| Galaxy S25 Ultra | 1080x2340 | ✅ **Validated** in daily use |
+| Galaxy S20 FE | 1080x2400 | ✅ **Validated** in daily use |
+| Any other phone with one of those sizes | | ⚠️ **Untested.** Watch a short run first: `run.py gifts --max-friends 3` |
+| Any other screen size | | ❌ The watchdog turns on wireless ADB but never taps |
+
+Only Windows, and only the game in English, has been used.
+
+## What it does
+
+- **Sends gifts.** Sorts the friends list by who can receive one, sends to each, and stops when the list shows everyone already has a gift. It never opens gifts you've received.
+- **Watches the GO Plus.** Checks about once a minute, taps to reconnect it, and starts a gift run after each reconnect.
+- **Gets unstuck.** If the game sits on a leftover card or menu for three minutes with nobody touching the phone, it closes it and returns to the map.
+- **Picks up new phones.** Plug one in over USB and it's added, put on wireless ADB and watched.
+- **Knows which account it's on.** Reads the trainer name off the map, so accounts can move between phones. For a new name it asks you first; nothing is sent or saved until you confirm.
+- **Scans your friends list.** Records hearts, lucky friends and waiting gifts over time. It only scrolls and never opens a friend.
+
+## Setup
+
+You need:
+
+- Windows and [Python 3](https://www.python.org/downloads/) (developed on 3.14)
+- [Android platform-tools](https://developer.android.com/tools/releases/platform-tools), with `adb` on your PATH
+- [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki), installed in its default folder, `C:\Program Files\Tesseract-OCR`
+
+1. Download this repo, then in its folder:
+
+   ```bat
+   py -m venv .venv
+   .venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+2. On the phone, turn on **Developer options → USB debugging**, connect it to the same Wi-Fi as the PC, and open Pokémon GO.
+3. Double-click `watchdog.bat`.
+4. Plug the phone in over USB and accept **Allow USB debugging**. It's added to the list by itself.
+5. When the account window opens, check the name against the picture and confirm it. You can unplug the phone now.
+
+After a phone restarts, plug it in once while the watchdog is running to turn wireless back on.
+
+## Everyday use
+
+| Start | What it does |
+|---|---|
+| `watchdog.bat` | Watches every phone on the list |
+| `send-gifts.bat` | Asks which phone, then does one gift run |
+| `scan-friends.bat` | Asks which phone, then scans the friends list |
+
+To change things, run these with `.venv\Scripts\python.exe`:
+
+| Command | What it does |
+|---|---|
+| `-m tools.devices` | Lists phones and accounts |
+| `-m tools.devices phone SERIAL --name "Pixel"` | Names a phone |
+| `-m tools.devices phone SERIAL --watch off` | Leaves a phone alone |
+| `-m tools.devices account NAME --gifts off` | Turns automatic gift runs off for an account |
+| `run.py gift-report` | Shows who receives the most and fewest gifts |
+
+## Your data
+
+**Everything stays on your PC unless you set up Google Sheets.** History is in `data/`, logs in `logs/` and screenshots in `screenshots/`; all three are ignored by git. They include your friends' trainer names and pictures of your map, so look before you share them.
+
+To copy history to a Google Sheet, follow the notes at the top of `tools/sheets_webhook.gs` and put the address in `.env` (see `.env.example`). Treat that address like a password.
+
+Wireless ADB listens on port 5555 of the phone. A new PC still has to be approved on the phone, but only use it on a network you trust.
+
+## Known gaps
+
+- **Other screen sizes need measuring by hand.** `tools.calibrate` records tap points, but the text boxes and some templates in `src/` also need adding, and the size listed in `src/devices.py`.
+- **Game updates can move things.** Runs stop when a screen isn't what they expect; the log and a screenshot say where.
+- **Some popups aren't handled.** "You're going too fast!" is left for you on purpose.
+- **Name reading isn't perfect.** `0` and `O` look the same to it, so friends' names in the history can be slightly off.
+
+## Development
+
+```bat
+.venv\Scripts\python.exe -m unittest discover -s tests
+```
+
+No phone is needed. A few tests compare against your own saved scans and skip without them. The test screenshots are real, with names, places and statistics replaced by made-up ones.
+
+| File | Purpose |
+|---|---|
+| `tools/watchdog.py` | Runs one watchdog per phone and adds new ones |
+| `tools/goplus_watchdog.py` | The watchdog for one phone |
+| `flows/gifts.py` | Decides who to send to and when to stop |
+| `src/gift_state_machine.py` | Moves between screens and checks where each tap landed |
+| `src/popup_guard.py` | Decides when it's safe to close something |
+| `src/accounts.py` | Works out which account is on a phone |
+| `src/screens.py` | How each screen is recognised |
+
+## AI Assistance
+
+This project was built with the assistance of [Claude](https://claude.ai) (Anthropic). Feature direction, decisions and real-phone testing are driven by the project author; Claude handles much of the implementation and debugging.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Not affiliated with or endorsed by the makers of Pokémon GO.
