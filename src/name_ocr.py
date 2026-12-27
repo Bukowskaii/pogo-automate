@@ -11,7 +11,7 @@ settings, e.g. "redkite1002" read as "rcdkitc1007"), but grayscale +
 correctly read all 3 live test samples.
 
 The crop box is genuinely device-specific, not just resolution-scaled
--- same reasoning as color_probe's SEND_GIFT_SAMPLE_BOXES: a status
+-- same reasoning as color_probe's SEND_GIFT_SAMPLE_BOX: a status
 bar is a fixed pixel offset, not a proportional one, so a pure
 fraction-of-screen-height box can land squarely on blank decorative
 background on a device with a taller status bar. Confirmed live: the
@@ -52,10 +52,7 @@ import pytesseract
 # (y 260-330) landed on the buddy/Lucky line -- garbage or '' for every
 # friend. x2 stops at 620 because trainer avatars' heads now reach into
 # the top-right of the old box (measured from x ~600).
-NAME_REGION_BOXES = {
-    "1080x2340": (50, 140, 620, 205),
-    "1080x2400": (50, 140, 620, 205),
-}
+NAME_REGION_BOX = (50, 140, 620, 205)
 
 # Ink = "saturated OR dark". Measured live across all three teams: name
 # text reads S >= ~150 (navy/dark red) or S ~250 (Instinct orange), while
@@ -86,15 +83,12 @@ LIGHT_TEXT_MIN_V = 210
 pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 
 
-def _box_for(profile):
-    box = NAME_REGION_BOXES.get(profile)
-    if box is None:
-        raise KeyError(
-            f"No NAME_REGION_BOX calibrated for profile '{profile}'. Measure "
-            "one live against a real friend name line and add it to "
-            "NAME_REGION_BOXES."
-        )
-    return box
+def is_dark_header(screenshot, shift=0):
+    """Whether the card has a photo background -- see
+    DARK_HEADER_MAX_MEDIAN_V. shift: how much lower the card sits."""
+    x1, y1, x2, y2 = NAME_REGION_BOX
+    crop = screenshot[y1 + shift:y2 + shift, x1:x2]
+    return float(np.median(crop.max(axis=2))) < DARK_HEADER_MAX_MEDIAN_V
 
 
 # A large buddy Pokemon's artwork can extend up into the name crop box
@@ -136,7 +130,7 @@ def _clean_name(text):
 
 
 def read_friend_name(screenshot, profile):
-    x1, y1, x2, y2 = _box_for(profile)
+    x1, y1, x2, y2 = NAME_REGION_BOX
     crop = screenshot[y1:y2, x1:x2]
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
     sat, val = hsv[:, :, 1], hsv[:, :, 2]

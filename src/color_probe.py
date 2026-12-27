@@ -49,28 +49,14 @@ import cv2
 # instead teal pixels are excluded by hue (label hue ~80-100; the active
 # icon is pink box + yellow ribbon, nowhere near teal).
 #
-# profile ("WIDTHxHEIGHT") -> (x1, y1, x2, y2).
-SEND_GIFT_SAMPLE_BOXES = {
-    "1080x2340": (95, 1525, 300, 1700),
-    "1080x2400": (95, 1525, 300, 1700),
-}
+# (x1, y1, x2, y2), the same on every phone once captures are 1080 wide.
+SEND_GIFT_SAMPLE_BOX = (95, 1525, 300, 1700)
 ICON_MIN_SATURATION = 70
 LABEL_TEAL_HUE_RANGE = (70, 110)  # OpenCV hue scale (0-179)
 # Count of saturated non-teal pixels in the box. Measured live: active
 # icon 5,422-8,467 px; disabled (grey) icon 0 px, on Mystic/Valor/
 # Instinct card tints alike (background tint saturation <= ~30).
 ACTIVE_PIXEL_THRESHOLD = 1500
-
-
-def _box_for(profile):
-    box = SEND_GIFT_SAMPLE_BOXES.get(profile)
-    if box is None:
-        raise KeyError(
-            f"No SEND_GIFT_SAMPLE_BOX calibrated for profile '{profile}'. "
-            "Measure one live against a friend with an active SEND GIFT "
-            "icon and add it to SEND_GIFT_SAMPLE_BOXES."
-        )
-    return box
 
 
 def mean_saturation(screenshot, box):
@@ -81,7 +67,7 @@ def mean_saturation(screenshot, box):
 
 
 def _send_gift_box(screenshot, profile):
-    x1, y1, x2, y2 = _box_for(profile)
+    x1, y1, x2, y2 = SEND_GIFT_SAMPLE_BOX
     shift = card_shift(screenshot)
     return x1, y1 + shift, x2, y2 + shift
 
@@ -190,18 +176,28 @@ def first_gift_tap_point(screenshot):
 # The whole friend card can sit lower: since 2026-12-10 the S20 FE leaves
 # room for its status bar, putting the divider at 1519 instead of 1456 and
 # every box measured on the old layout ~62px too high -- the name read as
-# "Bn" and the hearts as 0 on every card. The readers cope with a few px
-# either way, and the lowest unshifted divider seen is 1457, so one
-# shift and one cutoff are enough (a photo background, 32px higher, would
-# land at ~1487).
-CARD_SHIFT = 62
-CARD_SHIFTED_MIN_DIVIDER = 1472
+# "Bn" and the hearts as 0 on every card. How much room depends on the
+# phone, so it's measured from the divider. A photo background puts the
+# divider ~31px higher while the name stays put, so those cards (white name
+# on a dark banner) are measured from there instead.
+CARD_DIVIDER_HOME = 1456
+CARD_DIVIDER_HOME_PHOTO = 1425
+CARD_SHIFT_MIN = 16  # less than this is only the line's own wobble
 
 
 def card_shift(screenshot):
     """How far down the friend card sits from where it was measured."""
+    from src import name_ocr  # local import: pulls in pytesseract
+
     y = card_divider_y(screenshot)
-    return CARD_SHIFT if y is not None and y >= CARD_SHIFTED_MIN_DIVIDER else 0
+    if y is None:
+        return 0
+    for home in (CARD_DIVIDER_HOME_PHOTO, CARD_DIVIDER_HOME):
+        shift = max(y - home, 0)
+        if home == CARD_DIVIDER_HOME_PHOTO and not name_ocr.is_dark_header(screenshot, shift):
+            continue
+        return shift if shift >= CARD_SHIFT_MIN else 0
+    return 0
 
 
 def align_card(screenshot):

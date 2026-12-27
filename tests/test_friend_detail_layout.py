@@ -84,7 +84,10 @@ class LoweredCardTests(unittest.TestCase):
             with self.subTest(name):
                 img = _load(name)
                 low = cv2.copyMakeBorder(img, 62, 0, 0, 0, cv2.BORDER_REPLICATE)[:img.shape[0]]
-                self.assertEqual((color_probe.card_shift(img), color_probe.card_shift(low)), (0, 62))
+                self.assertEqual(color_probe.card_shift(img), 0)
+                for shift in (30, 62, 120):  # each phone leaves its own amount of room
+                    lower = cv2.copyMakeBorder(img, shift, 0, 0, 0, cv2.BORDER_REPLICATE)[:img.shape[0]]
+                    self.assertAlmostEqual(color_probe.card_shift(lower), shift, delta=2)
                 self.assertEqual(color_probe.send_gift_state(low, profile), state)
                 if state == "active":
                     x, y = color_probe.send_gift_tap_point(img, profile)

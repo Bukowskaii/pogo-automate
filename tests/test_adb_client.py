@@ -10,9 +10,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src import adb_client
-from src.adb_client import AdbClient, AdbConnectionError, AdbError, AdbTimeoutError
+from src.adb_client import AdbClient, AdbConnectionError, AdbError, AdbTimeoutError, ScreenSize
 
 
 class FakeAdbExe:
@@ -66,6 +68,8 @@ class FakeAdbExe:
             return err("error: closed")
         if args == ["shell", "getprop ro.serialno"]:
             return ok(self.transports[target][0] + "\n")
+        if args == ["shell", "wm size"]:
+            return ok("Physical size: 1080x2400\n")
         return ok(f"ran {args} on {target}")
 
 
@@ -223,6 +227,7 @@ class CaptureModeTests(unittest.TestCase):
         self.addCleanup(p.stop)
         self.adb = AdbClient(serial="PHONE1", log=lambda m: None)
         self.adb.transport = "10.0.0.5:5555"
+        self.adb._to_base = lambda frame: frame  # frames here are only names
         self.calls = []
 
     def script(self, outcomes):
@@ -265,6 +270,51 @@ class CaptureModeTests(unittest.TestCase):
         self.script([("gzip", AdbTimeoutError("slow"))] * 3)
         with self.assertRaisesRegex(AdbError, "after 3 attempts"):
             self.adb.screencap_bgr()
+
+
+class ScreenSizeTests(unittest.TestCase):
+    """Every phone is presented as 1080 wide."""
+
+    def phone(self, width, height):
+        adb = AdbClient(serial="PHONE1", log=lambda m: None)
+        self.sent = []
+
+        def shell(command, timeout=15):
+            self.sent.append(command)
+            return f"Physical size: 1080x2400\nOverride size: {width}x{height}\n"
+        adb.shell = shell
+        adb._capture_round = lambda attempts: (np.zeros((height, width, 3), np.uint8), False)
+        return adb
+
+    def test_captures_and_taps_are_scaled(self):
+        for width, height, logical, tap in ((720, 1600, 2400, "input tap 360 800"),
+                                            (1080, 1920, 1920, "input tap 540 1200"),
+                                            (1440, 3200, 2400, "input tap 720 1600")):
+            with self.subTest(width=width):
+                adb = self.phone(width, height)
+                self.assertEqual(adb.screen_size(), ScreenSize(1080, logical))
+                self.assertEqual(adb.screencap_bgr().shape, (logical, 1080, 3))
+                adb.tap(540, 1200)
+                self.assertEqual(self.sent[-1], tap)
+
+    def test_swipe_scales_places_but_not_time(self):
+        adb = self.phone(1440, 3200)
+        adb.swipe(540, 1500, 540, 750, 300)
+        self.assertEqual(self.sent[-1], "input swipe 720 2000 720 1000 300")
+
+    def test_a_size_change_is_noticed_from_the_captures(self):
+        adb = self.phone(1080, 2400)
+        adb.screencap_bgr()
+        adb._capture_round = lambda attempts: (np.zeros((3200, 1440, 3), np.uint8), False)
+        adb.screencap_bgr()
+        self.assertEqual(adb.physical_size(), ScreenSize(1440, 3200))
+
+    def test_a_sideways_frame_does_not_change_the_size(self):
+        adb = self.phone(1080, 2400)
+        adb.screen_size()
+        adb._capture_round = lambda attempts: (np.zeros((1080, 2400, 3), np.uint8), False)
+        self.assertEqual(adb.screencap_bgr().shape, (1080, 2400, 3))
+        self.assertEqual(adb.physical_size(), ScreenSize(1080, 2400))
 
 
 if __name__ == "__main__":

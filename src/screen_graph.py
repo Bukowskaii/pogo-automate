@@ -11,18 +11,16 @@ EDGES: from_screen -> list of edge dicts:
     tap     ("point", name) | ("template", name) |
             ("swipe", (x1,y1,x2,y2,duration_ms)) |
             ("swipe", {profile: (x1,y1,x2,y2,duration_ms)})
-            A plain tuple is device-agnostic (rare for swipes -- most
-            swipe geometry shifts with screen offsets). A dict keyed by
-            coordinates.profile_key_for() is how a device-specific
-            swipe like next_friend is expressed here; GraphNavigator
-            resolves it against self.profile at execution time.
+            A plain tuple is the same on every phone. A dict keyed by
+            coordinates.profile_key_for() is for a swipe that isn't;
+            GraphNavigator resolves it when the swipe is made.
     to      frozenset of screen names this tap can land on (usually
             one, but some taps are state-dependent -- e.g. tapping the
             profile icon from overworld lands on player_profile_me OR
             straight on friends_list depending on what was last open)
 """
 
-from src.gift_state_machine import SWIPE_NEXT_FRIEND_BY_PROFILE
+from src.gift_state_machine import SWIPE_NEXT_FRIEND
 
 EDGES = {
     "overworld": [
@@ -48,7 +46,7 @@ EDGES = {
     "friend_detail": [
         {"action": "close_friend_detail", "tap": ("template", "close_x_icon_solid"),
          "to": frozenset({"friends_list"})},
-        {"action": "next_friend", "tap": ("swipe", SWIPE_NEXT_FRIEND_BY_PROFILE),
+        {"action": "next_friend", "tap": ("swipe", SWIPE_NEXT_FRIEND),
          "to": frozenset({"gift_preview", "friend_detail"})},
     ],
     "gift_preview": [

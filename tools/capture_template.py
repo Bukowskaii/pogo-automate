@@ -14,7 +14,6 @@ import cv2
 sys.path.insert(0, ".")
 from src import config
 from src.adb_client import AdbClient
-from src.template_matcher import decode_png
 
 # Phone screenshots (e.g. 1080x2340) render at full pixel size in a cv2
 # window with no DPI-aware scaling, so the picker can end up taller than
@@ -34,8 +33,7 @@ def main():
     adb = AdbClient(adb_path=args.adb_path, serial=args.serial)
     adb.require_device()
 
-    png_bytes = adb.screencap_png()
-    image = decode_png(png_bytes)
+    image = adb.screencap_bgr()
 
     h, w = image.shape[:2]
     scale = min(1.0, MAX_DISPLAY_HEIGHT / h)

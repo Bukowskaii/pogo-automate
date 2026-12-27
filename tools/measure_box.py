@@ -2,8 +2,8 @@
 
 Click two opposite corners of a box around the SEND GIFT icon (make it
 generous -- the icon shifts vertically per-friend, see color_probe.py's
-docstring), then press q/ESC. Prints the (x1, y1, x2, y2) tuple and the
-profile key to paste into SEND_GIFT_SAMPLE_BOXES.
+docstring), then press q/ESC. Prints the (x1, y1, x2, y2) tuple to paste
+into SEND_GIFT_SAMPLE_BOX.
 
 Usage:
     python -m tools.measure_box --serial R58N00000BB
@@ -18,7 +18,6 @@ sys.path.insert(0, ".")
 from src import coordinates
 from src.adb_client import AdbClient
 from src.phone_lock import phone_lock
-from src.template_matcher import decode_png
 
 WINDOW = "Click two opposite corners of the SEND GIFT icon box, q/ESC when done"
 
@@ -26,7 +25,7 @@ WINDOW = "Click two opposite corners of the SEND GIFT icon box, q/ESC when done"
 def measure(adb):
     profile = coordinates.profile_key_for(adb)
 
-    base = decode_png(adb.screencap_png())
+    base = adb.screencap_bgr()
     corners = []
 
     def on_click(event, x, y, flags, userdata):
@@ -53,7 +52,7 @@ def measure(adb):
         if key in (27, ord("q")):
             break
         if key == ord("r"):
-            base = decode_png(adb.screencap_png())
+            base = adb.screencap_bgr()
             corners.clear()
             print("Refreshed screenshot.")
 
@@ -64,8 +63,7 @@ def measure(adb):
         x1, x2 = sorted((x1, x2))
         y1, y2 = sorted((y1, y2))
         print(f'\nProfile "{profile}": ({x1}, {y1}, {x2}, {y2})')
-        print(f'Paste into SEND_GIFT_SAMPLE_BOXES in src/color_probe.py:')
-        print(f'    "{profile}": ({x1}, {y1}, {x2}, {y2}),')
+        print('Measure a card whose divider is at y=1456 (color_probe.card_divider_y), or subtract the difference.')
     else:
         print("\nLess than 2 corners clicked -- nothing to report.")
 
