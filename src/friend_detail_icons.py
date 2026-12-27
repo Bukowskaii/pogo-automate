@@ -50,24 +50,11 @@ import numpy as np
 
 from .template_matcher import load_template
 
-# Same geometry on both calibrated profiles -- see module docstring.
-# Kept keyed by profile so an uncalibrated device fails loudly instead of
-# silently reading the wrong pixels.
-HEARTS_GEOMETRY_BY_PROFILE = {
-    # (first circle x, circle pitch, circle width, y1, y2)
-    "1080x2340": (445, 70.8, 66, 1262, 1332),
-    "1080x2400": (445, 70.8, 66, 1262, 1332),
-}
-FOREVER_BAR_PROBE_BY_PROFILE = {
-    # (x1, y1, x2, y2) -- past the 5-circle layout's chevron, on the bar
-    "1080x2340": (860, 1288, 920, 1302),
-    "1080x2400": (860, 1288, 920, 1302),
-}
-LUCKY_SEARCH_BY_PROFILE = {
-    # (x1, y1, x2, y2) -- the whole top-left text block, any line count
-    "1080x2340": (0, 120, 540, 460),
-    "1080x2400": (0, 120, 540, 460),
-}
+# The same on every phone once captures are 1080 wide and the card is
+# lined up (color_probe.align_card) -- see module docstring.
+HEARTS_GEOMETRY = (445, 70.8, 66, 1262, 1332)  # first circle x, pitch, width, y1, y2
+FOREVER_BAR_PROBE = (860, 1288, 920, 1302)  # past the 5-circle layout's chevron, on the bar
+LUCKY_SEARCH = (0, 120, 540, 460)  # the whole top-left text block, any line count
 
 HEARTS_ORANGE_HSV_RANGE = ((0, 100, 120), (30, 255, 255))
 FOREVER_BAR_MAX_V = 235       # grey bar ~216; background >= 252
@@ -77,22 +64,8 @@ LUCKY_TEMPLATES = ("lucky_friend_badge", "lucky_friend_badge_1080x2400")
 LUCKY_MATCH_THRESHOLD = 0.6
 
 
-def _geometry(profile):
-    try:
-        return (HEARTS_GEOMETRY_BY_PROFILE[profile],
-                FOREVER_BAR_PROBE_BY_PROFILE[profile],
-                LUCKY_SEARCH_BY_PROFILE[profile])
-    except KeyError:
-        raise KeyError(
-            f"No friend_detail icon regions calibrated for profile '{profile}'. "
-            "Measure them live against a real friend_detail screen and add them to "
-            "HEARTS_GEOMETRY_BY_PROFILE / FOREVER_BAR_PROBE_BY_PROFILE / "
-            "LUCKY_SEARCH_BY_PROFILE."
-        ) from None
-
-
 def is_forever_bar(screenshot, profile):
-    _, (x1, y1, x2, y2), _ = _geometry(profile)
+    x1, y1, x2, y2 = FOREVER_BAR_PROBE
     hsv = cv2.cvtColor(screenshot[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
     s, v = float(hsv[:, :, 1].mean()), float(hsv[:, :, 2].mean())
     return v < FOREVER_BAR_MAX_V or s > FOREVER_BAR_MIN_SAT
@@ -102,7 +75,7 @@ def hearts_fill(screenshot, profile):
     """0-5, continuous. 5.0 for the Forever-Friend bar layout."""
     if is_forever_bar(screenshot, profile):
         return 5.0
-    (x0, pitch, width, y1, y2), _, _ = _geometry(profile)
+    x0, pitch, width, y1, y2 = HEARTS_GEOMETRY
     total = 0.0
     for k in range(5):
         cx1 = int(round(x0 + k * pitch))
@@ -129,7 +102,7 @@ def _orange_mask(img):
 
 
 def lucky_score(screenshot, profile):
-    _, _, (x1, y1, x2, y2) = _geometry(profile)
+    x1, y1, x2, y2 = LUCKY_SEARCH
     region = screenshot[y1:y2, x1:x2]
     region_mask = _orange_mask(region)
     best = 0.0

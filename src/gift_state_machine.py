@@ -28,7 +28,7 @@ from src import color_probe, config, coordinates
 # profile ("WIDTHxHEIGHT") -> (x1,y1,x2,y2,duration_ms). Header area, not the
 # character model -- but "header area" is itself device-specific (a status
 # bar shifts it down), so this is keyed by profile like color_probe's
-# SEND_GIFT_SAMPLE_BOXES. Confirmed live: the 1080x2340 y=300 swipe silently
+# SEND_GIFT_SAMPLE_BOX. Confirmed live: the 1080x2340 y=300 swipe silently
 # did nothing on a 1080x2400 device with a status bar -- it landed low enough
 # to just nudge the character model's idle pose instead of triggering the
 # card-swipe gesture, and _verify_landed couldn't tell the difference because
@@ -49,10 +49,7 @@ from src import color_probe, config, coordinates
 # a buddy photo background moves that line ~30px. The S25 entry used to
 # be y=300 -- across the friend's name and the character model, where a
 # swipe can rotate the model instead of paging to the next friend.
-SWIPE_NEXT_FRIEND_BY_PROFILE = {
-    "1080x2340": (1000, 1455, 50, 1455, 200),
-    "1080x2400": (1000, 1455, 50, 1455, 200),
-}
+SWIPE_NEXT_FRIEND = (1000, 1455, 50, 1455, 200)
 
 # How much the character-model region has to change (mean pixel diff) between
 # before/after a next_friend swipe to count as "actually a different friend"
@@ -928,14 +925,7 @@ class GiftStateMachine:
     def _swipe_next_friend_coords(self, screenshot=None):
         """The calibrated swipe, moved onto the card's divider line when
         it can be found on `screenshot` -- see color_probe.card_divider_y."""
-        coords = SWIPE_NEXT_FRIEND_BY_PROFILE.get(self.profile)
-        if coords is None:
-            raise KeyError(
-                f"No SWIPE_NEXT_FRIEND calibrated for profile '{self.profile}'. "
-                "Measure one live (swipe, screenshot before/after, confirm a "
-                "different friend actually loaded) and add it to "
-                "SWIPE_NEXT_FRIEND_BY_PROFILE."
-            )
+        coords = SWIPE_NEXT_FRIEND
         if screenshot is None:
             return coords
         y = color_probe.card_divider_y(screenshot)

@@ -50,7 +50,7 @@ from src.app_focus import AppWaiter
 from src.gift_state_machine import GiftStateMachine
 from src.phone_lock import phone_lock
 from src.run_logger import logged_failures, make_run_logger
-from src import account_ocr, accounts, config, friends_list_parser, questions, roster_history, sheets_log
+from src import account_ocr, accounts, config, devices, friends_list_parser, questions, roster_history, sheets_log
 
 SCROLL_SWIPE = (540, 1700, 540, 700, 5000)  # slow (speed, not distance, is what
 # avoids fling -- confirmed live: a 1400px/400ms swipe (3.5 px/ms) produced ZERO
@@ -382,7 +382,9 @@ def scan(adb, log, max_scrolls=None, debug_dir=None, account=None):
             else:
                 no_new_streak = 0
 
-            adb.swipe(*SCROLL_SWIPE)
+            x1, y1, x2, y2, ms = SCROLL_SWIPE
+            # Start above the round close button on short screens.
+            adb.swipe(x1, min(y1, adb.screen_size().height - 300), x2, y2, ms)
             time.sleep(1.2)
             scroll_count += 1
         except AppNotInFrontError as exc:
@@ -411,6 +413,8 @@ def main():
     log = make_run_logger(prefix="scan_friends")
     adb = AdbClient(adb_path=args.adb_path, serial=args.serial, log=log)
     adb.require_device()
+    if problem := devices.not_ready(adb):
+        sys.exit(problem)
     stopped = None
     with logged_failures(log):
         with phone_lock(adb.serial, "a friends scan", log=log):

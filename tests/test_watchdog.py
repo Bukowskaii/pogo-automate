@@ -23,7 +23,7 @@ from src import phone_lock as phone_lock_module  # noqa: E402
 from src import evidence  # noqa: E402
 from src import popup_guard  # noqa: E402
 from src import app_focus  # noqa: E402
-from src.adb_client import AdbClient, AdbError, AppNotInFrontError  # noqa: E402
+from src.adb_client import AdbClient, AdbError, AppNotInFrontError, ScreenSize  # noqa: E402
 from src.app_focus import AppWaiter  # noqa: E402
 from src.navigator import Navigator  # noqa: E402
 from src.phone_lock import PhoneBusyError, phone_lock  # noqa: E402
@@ -599,6 +599,7 @@ class RequiredAppTests(unittest.TestCase):
         """An AdbClient on a fake shell. `focus` is what each look at the
         focused window finds, the last one repeating."""
         adb = AdbClient(serial="X")
+        adb._screen_size = ScreenSize(1080, 2400)
         adb.required_app = app_focus.POGO_PACKAGE
         adb.FOCUS_RETRY_S = 0
         looks, self.done = list(focus), []

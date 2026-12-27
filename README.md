@@ -15,8 +15,8 @@ It looks at the phone's screen over ADB (Android's debugging connection), works 
 |---|---|---|
 | Galaxy S25 Ultra | 1080x2340 | ✅ **Validated** in daily use |
 | Galaxy S20 FE | 1080x2400 | ✅ **Validated** in daily use |
-| Any other phone with one of those sizes | | ⚠️ **Untested.** Watch a short run first: `run.py gifts --max-friends 3` |
-| Any other screen size | | ❌ The watchdog turns on wireless ADB but never taps |
+| Other phones, 16:9 to 22:9 | such as 720x1600, 1080x1920, 1440x3200 | ⚠️ **Experimental.** Has to pass an automatic check first. Those three were tested by changing the S20 FE's screen size, not on other phones |
+| Tablets, unfolded foldables, landscape | | ❌ Never tapped. The game sizes its buttons differently there |
 
 Only Windows, and only the game in English, has been used.
 
@@ -26,6 +26,7 @@ Only Windows, and only the game in English, has been used.
 - **Watches the GO Plus.** Checks about once a minute, taps to reconnect it, and starts a gift run after each reconnect.
 - **Gets unstuck.** If the game sits on a leftover card or menu for three minutes with nobody touching the phone, it closes it and returns to the map.
 - **Picks up new phones.** Plug one in over USB and it's added, put on wireless ADB and watched.
+- **Checks new screen sizes.** Before using a phone with a new size, it walks from the map to a friend's card and back, checking every step. Nothing is sent or opened.
 - **Knows which account it's on.** Reads the trainer name off the map, so accounts can move between phones. For a new name it asks you first; nothing is sent or saved until you confirm.
 - **Scans your friends list.** Records hearts, lucky friends and waiting gifts over time. It only scrolls and never opens a friend.
 
@@ -47,7 +48,8 @@ You need:
 2. On the phone, turn on **Developer options → USB debugging**, connect it to the same Wi-Fi as the PC, and open Pokémon GO.
 3. Double-click `watchdog.bat`.
 4. Plug the phone in over USB and accept **Allow USB debugging**. It's added to the list by itself.
-5. When the account window opens, check the name against the picture and confirm it. You can unplug the phone now.
+5. If its screen size is new, leave Pokémon GO open on the map and don't touch the phone for a minute or two while it's checked. The result shows in the watchdog window.
+6. When the account window opens, check the name against the picture and confirm it. You can unplug the phone now.
 
 After a phone restarts, plug it in once while the watchdog is running to turn wireless back on.
 
@@ -66,6 +68,7 @@ To change things, run these with `.venv\Scripts\python.exe`:
 | `-m tools.devices` | Lists phones and accounts |
 | `-m tools.devices phone SERIAL --name "Pixel"` | Names a phone |
 | `-m tools.devices phone SERIAL --watch off` | Leaves a phone alone |
+| `-m tools.devices calibrate SERIAL` | Checks a phone's screen again, for example after a game update |
 | `-m tools.devices account NAME --gifts off` | Turns automatic gift runs off for an account |
 | `run.py gift-report` | Shows who receives the most and fewest gifts |
 
@@ -79,7 +82,8 @@ Wireless ADB listens on port 5555 of the phone. A new PC still has to be approve
 
 ## Known gaps
 
-- **Other screen sizes need measuring by hand.** `tools.calibrate` records tap points, but the text boxes and some templates in `src/` also need adding, and the size listed in `src/devices.py`.
+- **Tablets don't work yet.** The friends list keeps its proportions there but the round buttons shrink, so no single scale fits.
+- **A failed screen check needs a look.** The watchdog tries twice, then leaves the phone alone. The reason is in `-m tools.devices`, with a picture in `screenshots/`.
 - **Game updates can move things.** Runs stop when a screen isn't what they expect; the log and a screenshot say where.
 - **Some popups aren't handled.** "You're going too fast!" is left for you on purpose.
 - **Name reading isn't perfect.** `0` and `O` look the same to it, so friends' names in the history can be slightly off.
@@ -99,6 +103,7 @@ No phone is needed. A few tests compare against your own saved scans and skip wi
 | `flows/gifts.py` | Decides who to send to and when to stop |
 | `src/gift_state_machine.py` | Moves between screens and checks where each tap landed |
 | `src/popup_guard.py` | Decides when it's safe to close something |
+| `src/autocalibrate.py` | Checks a new screen size before it's used |
 | `src/accounts.py` | Works out which account is on a phone |
 | `src/screens.py` | How each screen is recognised |
 

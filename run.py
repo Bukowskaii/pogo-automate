@@ -12,7 +12,7 @@ import argparse
 import sys
 from datetime import datetime
 
-from src import config, coordinates, gift_history
+from src import config, coordinates, devices, gift_history
 from src.accounts import AccountNotConfirmed
 from src.adb_client import AdbClient, AdbError, is_network_transport
 from src.phone_lock import phone_lock
@@ -74,6 +74,8 @@ def cmd_gifts(args, adb):
     adb.log = log  # reconnect notices belong in the run log too
     adb.require_device()
     log(f"Device {adb.serial} via {adb.transport}")
+    if problem := devices.not_ready(adb):
+        sys.exit(problem)
     flow = SendGiftFlow(
         adb,
         dry_run=args.dry_run,
