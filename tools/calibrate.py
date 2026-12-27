@@ -29,7 +29,6 @@ sys.path.insert(0, ".")
 from src import coordinates, config
 from src.adb_client import AdbClient
 from src.phone_lock import phone_lock
-from src.template_matcher import decode_png
 
 WINDOW = "Calibrate - click a point, name it in the terminal, q/ESC when done"
 
@@ -45,7 +44,7 @@ def _redraw(base, points):
 def calibrate(adb):
     profile = coordinates.profile_key_for(adb)
 
-    base = decode_png(adb.screencap_png())
+    base = adb.screencap_bgr()
     points = coordinates.load(profile)
 
     clicked = {}
@@ -70,7 +69,7 @@ def calibrate(adb):
         if key in (27, ord("q")):
             break
         if key == ord("r"):
-            base = decode_png(adb.screencap_png())
+            base = adb.screencap_bgr()
             display = _redraw(base, points)
             print("Refreshed screenshot.")
             continue

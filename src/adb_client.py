@@ -332,10 +332,43 @@ class AdbClient:
             )
         return self.serial
 
+    # The game scales its UI with the screen's width, and every template,
+    # box and tap point here was measured on 1080-wide phones. So this
+    # client presents every phone as 1080 wide: captures are scaled on the
+    # way in, taps on the way out, and nothing above it knows the real
+    # size. Checked by scaling 26 captures to 1440 and 720 wide and back:
+    # every screen, button and name read the same, hearts within 0.03.
+    BASE_WIDTH = 1080
+
     def screen_size(self):
-        """Cached after the first read -- a device's resolution can't
-        change mid-run, and every GiftStateMachine/GraphNavigator
-        construction was paying a fresh ~45ms `adb shell wm size`."""
+        """The screen as the rest of the code sees it: BASE_WIDTH wide."""
+        size = self.physical_size()
+        return ScreenSize(self.BASE_WIDTH, round(size.height * self.BASE_WIDTH / size.width))
+
+    def _to_base(self, frame):
+        """A capture scaled to BASE_WIDTH (the short side, so a sideways
+        frame stays recognisably sideways)."""
+        h, w = frame.shape[:2]
+        if h >= w:
+            self._screen_size = ScreenSize(w, h)  # what's really on screen right now
+        short = min(h, w)
+        if short == self.BASE_WIDTH:
+            return frame
+        scale = self.BASE_WIDTH / short
+        return cv2.resize(frame, (round(w * scale), round(h * scale)),
+                          interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+
+    def _to_physical(self, *values):
+        scale = self.physical_size().width / self.BASE_WIDTH
+        return [round(v * scale) for v in values]
+
+    def refresh_size(self):
+        """Reads the resolution again on the next use."""
+        self._screen_size = None
+
+    def physical_size(self):
+        """The phone's real resolution. Read once, then kept up to date
+        from the captures themselves."""
         if self._screen_size is None:
             out = self.shell("wm size")
             # e.g. "Physical size: 1080x2400"
@@ -433,7 +466,7 @@ class AdbClient:
     _CAPTURE_RETRY_DELAY = 0.6
 
     def screencap_bgr(self):
-        """Returns the current device screen as a BGR ndarray.
+        """Returns the current device screen as a BGR ndarray, BASE_WIDTH wide.
 
         This is THE hot path -- the state machine captures a fresh frame
         for every screen-identification poll -- so it uses the fastest
@@ -465,7 +498,7 @@ class AdbClient:
         for attempt in range(self._CAPTURE_RETRIES + 1):
             frame, last_was_mode_failure = self._capture_round(attempts)
             if frame is not None:
-                return frame
+                return self._to_base(frame)
             if attempt < self._CAPTURE_RETRIES:
                 time.sleep(self._CAPTURE_RETRY_DELAY)
             if self._capture_mode is None and not any(
@@ -482,7 +515,7 @@ class AdbClient:
             self._failed_capture_modes = {broken}
             frame, _ = self._capture_round(attempts)
             if frame is not None:
-                return frame
+                return self._to_base(frame)
         raise AdbError(
             "screencap failed after "
             f"{self._CAPTURE_RETRIES + 1} attempts:" + "".join(f"\n  {a}" for a in attempts)
@@ -599,13 +632,15 @@ class AdbClient:
         raise AppNotInFrontError(f"{self.required_app} keeps losing focus")
 
     def tap(self, x, y):
-        self._input(f"tap {int(x)} {int(y)}")
+        x, y = self._to_physical(x, y)
+        self._input(f"tap {x} {y}")
 
     def back(self):
         self._input("keyevent KEYCODE_BACK")
 
     def swipe(self, x1, y1, x2, y2, duration_ms=300):
-        self._input(f"swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} {int(duration_ms)}")
+        x1, y1, x2, y2 = self._to_physical(x1, y1, x2, y2)
+        self._input(f"swipe {x1} {y1} {x2} {y2} {int(duration_ms)}")
 
     def sleep(self, seconds):
         time.sleep(seconds)

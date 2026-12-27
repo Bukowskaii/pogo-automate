@@ -7,8 +7,9 @@ each also has its own log in logs/.
 
 Plug a new phone in over USB and it's picked up by itself: accept the
 'Allow USB debugging' prompt on it, and if it has Pokemon GO it's added
-to the list, put on wireless ADB and watched. A phone whose screen size
-hasn't been measured gets wireless and nothing else.
+to the list, put on wireless ADB and watched. One with a new screen size
+first gets checked by itself (src.autocalibrate) once Pokemon GO is on
+the map and nobody is using it; until that passes, it isn't used.
 
 Accounts are read off the screen, so they can move between phones. One
 that hasn't been seen before opens a window here asking for its name;

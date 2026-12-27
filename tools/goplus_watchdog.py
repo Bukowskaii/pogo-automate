@@ -44,6 +44,7 @@ import time
 sys.path.insert(0, ".")
 from src.adb_client import AdbClient, AdbError, AppNotInFrontError
 from src.app_focus import POGO_PACKAGE
+from src.autocalibrate import WhenIdle
 from src.evidence import save_shot_and_state
 from src.navigator import Navigator
 from src.phone_lock import PhoneBusyError, phone_lock
@@ -334,23 +335,48 @@ def main():
     wait_for_device(adb, log)
     try:
         with phone_lock(f"watchdog_{adb.serial}", "another watchdog", wait_s=0):
-            watch(args, adb, log)
+            while True:
+                watch(args, adb, log)
+    except KeyboardInterrupt:
+        log("Stopped.")
     except PhoneBusyError:
         sys.exit(f"{adb.serial} already has a watchdog running -- not starting a second one.")
 
 
-def keep_wireless_only(args, adb, profile, log):
-    """All that's safe on a screen nobody has measured."""
-    log(f"screen size {profile} hasn't been measured for {adb.serial} -- keeping wireless ADB on, "
-        "but not touching the phone until it's calibrated")
-    wireless = WirelessKeeper(adb, log)
-    try:
-        while True:
-            if not args.no_wireless:
+def wait_until_ready(args, adb, nav, log):
+    """Holds a phone at a screen size nobody has checked: wireless ADB
+    stays on, and it's calibrated once it's on the map and nobody is using
+    it. Returns when it may be used."""
+    wireless = None if args.no_wireless else WirelessKeeper(adb, log)
+    calibrator = said = None
+    while True:
+        adb.refresh_size()
+        try:
+            size = coordinates.physical_key_for(adb)
+            if devices.ready(adb.serial, size):
+                return
+            if size != said:
+                said, calibrator = size, WhenIdle(adb, nav, log)
+                before = devices.calibration(adb.serial, size)
+                shape = devices.unsupported_shape(adb)
+                if shape or before:
+                    calibrator = None
+                    log(f"not touching {adb.serial}, only keeping wireless ADB on: {shape or before['problem']}")
+                else:
+                    log(f"{size} is a new screen size for {adb.serial} -- not touching it until it's calibrated. "
+                        "That happens by itself: leave Pokemon GO open on the map for a minute or two")
+            if wireless:
                 wireless.tick()
+            if calibrator:
+                with phone_lock(adb.serial, "calibration", wait_s=0):
+                    calibrator.tick()
+        except (PhoneBusyError, AppNotInFrontError):
+            pass  # somebody is using it
+        except AdbError as e:
+            log(f"device error ({e}) -- waiting for reconnect")
+            wait_for_device(adb, log)
+        if not devices.ready(adb.serial, said):
             time.sleep(args.interval)
-    except KeyboardInterrupt:
-        log("Stopped.")
 
 
 def account_tracker(adb, log):
@@ -362,10 +388,13 @@ def account_tracker(adb, log):
 
 
 def watch(args, adb, log):
+    """Returns only if the phone's screen size changed: start over then."""
     nav = Navigator(adb, log=log)
+    adb.required_app = POGO_PACKAGE
+    if args.auto_account:
+        wait_until_ready(args, adb, nav, log)
+    size = coordinates.physical_key_for(adb)
     profile = coordinates.profile_key_for(adb)
-    if args.auto_account and profile not in devices.SUPPORTED_PROFILES:
-        return keep_wireless_only(args, adb, profile, log)
     adb.required_app = POGO_PACKAGE
     wireless = None if args.no_wireless else WirelessKeeper(adb, log)
 
@@ -376,59 +405,60 @@ def watch(args, adb, log):
     busy = away = False
 
     log(f"Starting GO Plus watchdog (device={adb.serial} via {adb.transport}, profile={profile},interval={args.interval}s). Ctrl+C to stop.")
-    try:
-        while True:
+    while True:
+        try:
+            if wireless:
+                wireless.tick()
             try:
-                if wireless:
-                    wireless.tick()
-                try:
-                    with phone_lock(adb.serial, "the watchdog", wait_s=0):
-                        busy = False
-                        adb.check_in_front()
-                        if away:
-                            log("  Pokemon GO is back in front")
-                            away = False
-                        screen, goplus = check_once(adb, nav, profile, log)
-                        reconnects.note(goplus)
-                        if tracker and screen == "overworld" and goplus != "tapped":
-                            tracker.see(nav.capture())
-                        if guard:
-                            guard.tick(screen)
-                except AppNotInFrontError as e:
-                    if not away:
-                        log(f"  {e} -- waiting for it to be back")
-                    away = True
+                with phone_lock(adb.serial, "the watchdog", wait_s=0):
+                    busy = False
+                    adb.check_in_front()
+                    if away:
+                        log("  Pokemon GO is back in front")
+                        away = False
+                    screen, goplus = check_once(adb, nav, profile, log)
+                    reconnects.note(goplus)
+                    if tracker and screen == "overworld" and goplus != "tapped":
+                        tracker.see(nav.capture())
                     if guard:
-                        guard.reset()  # time spent elsewhere isn't a stall
-                except PhoneBusyError as e:
-                    if not busy:
-                        log(f"  {e} -- staying off the phone until it's done")
-                    busy = True
-                    if guard:
-                        guard.stand_down()
-                    if gifts:
-                        gifts.cancel_retry()
-                else:
-                    # Outside the lock: the run takes it for itself.
-                    if gifts and gifts.due(goplus):
-                        why_not = None
-                        if tracker:
-                            gifts.account, why_not = tracker.for_gifts()
-                        if why_not:
-                            gifts.hold(why_not)
-                        else:
-                            ok = gifts.start()
-                            if guard and not ok:
-                                guard.expect_stall()
-            except AdbError as e:
-                log(f"device error during check ({e}) -- waiting for reconnect")
-                wait_for_device(adb, log)
-                log("device reconnected, resuming")
-                continue
-            quick = guard is not None and guard.quick
-            time.sleep(min(args.interval, QUICK_INTERVAL_S) if quick else args.interval)
-    except KeyboardInterrupt:
-        log("Stopped.")
+                        guard.tick(screen)
+            except AppNotInFrontError as e:
+                if not away:
+                    log(f"  {e} -- waiting for it to be back")
+                away = True
+                if guard:
+                    guard.reset()  # time spent elsewhere isn't a stall
+            except PhoneBusyError as e:
+                if not busy:
+                    log(f"  {e} -- staying off the phone until it's done")
+                busy = True
+                if guard:
+                    guard.stand_down()
+                if gifts:
+                    gifts.cancel_retry()
+            else:
+                # Outside the lock: the run takes it for itself.
+                if gifts and gifts.due(goplus):
+                    why_not = None
+                    if tracker:
+                        gifts.account, why_not = tracker.for_gifts()
+                    if why_not:
+                        gifts.hold(why_not)
+                    else:
+                        ok = gifts.start()
+                        if guard and not ok:
+                            guard.expect_stall()
+        except AdbError as e:
+            log(f"device error during check ({e}) -- waiting for reconnect")
+            wait_for_device(adb, log)
+            log("device reconnected, resuming")
+            continue
+        if args.auto_account and (coordinates.physical_key_for(adb) != size
+                                  or not devices.ready(adb.serial, size)):
+            log("the screen size changed, or its calibration no longer passes -- checking it again")
+            return
+        quick = guard is not None and guard.quick
+        time.sleep(min(args.interval, QUICK_INTERVAL_S) if quick else args.interval)
 
 
 if __name__ == "__main__":

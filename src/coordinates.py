@@ -1,9 +1,8 @@
-"""Named screen coordinates, calibrated once per device resolution via
-tools/calibrate.py and auto-selected at runtime by matching the
-connected device's current screen resolution (e.g. "1080x2340").
+"""Named tap points per screen shape (e.g. "1080x2340"), in the 1080-wide
+coordinates src.adb_client presents every phone in.
 
-Coordinates are only meaningful for the resolution they were captured
-at, so every lookup is scoped to a profile key rather than being global.
+A point measured by hand with tools/calibrate.py wins; otherwise it's
+worked out from the screen's height (see _FROM_BOTTOM).
 """
 
 import json
@@ -14,6 +13,27 @@ from . import config
 def profile_key_for(adb):
     size = adb.screen_size()
     return f"{size.width}x{size.height}"
+
+
+def physical_key_for(adb):
+    """The phone's real resolution, e.g. "1440x3200"."""
+    size = adb.physical_size()
+    return f"{size.width}x{size.height}"
+
+
+# The game pins these to the top or bottom edge. The gaps held on five
+# screen heights from 1920 to 2400 (two phones, plus the S20 FE set to
+# other sizes with `wm size`, 2026-12-26).
+_FROM_BOTTOM = {"player_profile": (123, 200), "friends_sort_button": (932, 141)}
+_FROM_TOP = {"friends_tab": (539, 135), "first_friend_gift": (154, 842),
+             "gift_picker_first_option": (235, 800)}
+
+
+def _worked_out(profile_key, name):
+    if name in _FROM_BOTTOM:
+        x, gap = _FROM_BOTTOM[name]
+        return x, int(profile_key.split("x")[1]) - gap
+    return _FROM_TOP.get(name)
 
 
 def _load_all():
@@ -37,12 +57,13 @@ def load(profile_key):
 
 def get(profile_key, name):
     points = load(profile_key)
-    if name not in points:
+    point = points.get(name) or _worked_out(profile_key, name)
+    if point is None:
         raise KeyError(
             f"No calibrated point named '{name}' for profile '{profile_key}'. "
             f"Run `python -m tools.calibrate` on this device to add it."
         )
-    return tuple(points[name])
+    return tuple(point)
 
 
 def set_point(profile_key, name, x, y):

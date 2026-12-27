@@ -1,16 +1,23 @@
 """The phones the watchdog looks after (data/devices.json):
-{hardware serial: {"name": ..., "watch": bool}}. No account here --
-accounts move between phones; see src.accounts."""
+{hardware serial: {"name": ..., "watch": bool, "sizes": ...}}. No account
+here -- accounts move between phones; see src.accounts. "sizes" holds the
+result of src.autocalibrate for each screen size the phone has had."""
 
-from src import config, jsonfile
+from datetime import date
+
+from src import config, coordinates, jsonfile
 from src.adb_client import AdbError, is_network_transport
 from src.app_focus import POGO_PACKAGE
 
 DEVICES_FILE = config.DATA_DIR / "devices.json"
 
-# Screen sizes whose tap points, OCR boxes and templates have all been
-# measured on a real phone. Any other size is never tapped.
-SUPPORTED_PROFILES = ("1080x2340", "1080x2400")
+# Sizes everything was measured on by hand. Any other has to pass
+# src.autocalibrate on the phone itself before it's used.
+MEASURED_SIZES = ("1080x2340", "1080x2400")
+
+# Heights that go with a 1080-wide screen, 16:9 to 22:9. On anything
+# wider the game shrinks some buttons and not others (seen at 10:16).
+HEIGHT_RANGE = (1900, 2650)
 
 
 def load(path=None):
@@ -22,6 +29,43 @@ def update(serial, path=None, **fields):
     devices = load(path)
     devices.setdefault(serial, {"name": serial, "watch": True}).update(fields)
     jsonfile.save(path, devices)
+
+
+def unsupported_shape(adb):
+    """Why this screen can't be used at all, or None."""
+    size, (lo, hi) = adb.screen_size(), HEIGHT_RANGE
+    if lo <= size.height <= hi:
+        return None
+    real = adb.physical_size()
+    return (f"a {real.width}x{real.height} screen is too "
+            f"{'wide' if size.height < lo else 'tall'} -- tablets, unfolded foldables and landscape don't work")
+
+
+def calibration(serial, size, path=None):
+    """{"ok", "date", "problem"} for a phone at a size, or None if never tried."""
+    return load(path or DEVICES_FILE).get(serial, {}).get("sizes", {}).get(size)
+
+
+def set_calibration(serial, size, problem=None, path=None):
+    sizes = load(path or DEVICES_FILE).get(serial, {}).get("sizes", {})
+    sizes[size] = {"ok": problem is None, "date": date.today().isoformat(), "problem": problem}
+    update(serial, path, sizes=sizes)
+
+
+def ready(serial, size, path=None):
+    """Whether a phone may be tapped at this size."""
+    result = calibration(serial, size, path)
+    return size in MEASURED_SIZES if result is None else result["ok"]
+
+
+def not_ready(adb):
+    """What to tell someone starting a run on this phone, or None if it's ready."""
+    size = coordinates.physical_key_for(adb)
+    if ready(adb.serial, size):
+        return None
+    problem = (calibration(adb.serial, size) or {}).get("problem") or "it hasn't been checked yet"
+    return (f"{adb.serial} can't be used at {size}: {problem}.\n"
+            f"To check it: python -m tools.devices calibrate {adb.serial}")
 
 
 def forget(serial, path=None):

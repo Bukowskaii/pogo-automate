@@ -14,6 +14,7 @@ stopped, and stdlib unittest keeps them runnable in the existing venv:
 import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from pathlib import Path
 
@@ -530,12 +531,15 @@ class BlockingOverlayTests(unittest.TestCase):
         corpus = sorted(config.SCREENSHOTS_DIR.glob("scan_*/scroll_*.png"))
         if len(corpus) < 50:
             self.skipTest("no saved scan captures to check against")
-        for p in corpus:
+
+        def covered(p):
             img = cv2.imread(str(p))
             if img is None or flp.unreadable_reason(flp.plausible_rows(flp.row_bounds(img))):
-                continue  # already rejected by the structural guard
-            self.assertIsNone(G._detect_dimmed_list(G, img),
-                              f"{p.parent.name}/{p.name} parses fine but reads as covered")
+                return None  # already rejected by the structural guard
+            return G._detect_dimmed_list(G, img)
+        with ThreadPoolExecutor(6) as pool:  # hundreds of captures
+            for p, reason in zip(corpus, pool.map(covered, corpus)):
+                self.assertIsNone(reason, f"{p.parent.name}/{p.name} parses fine but reads as covered")
 
     def test_dismissal_dispatches_per_screen(self):
         sm = self._sm([None])
@@ -752,6 +756,12 @@ class ScaleHintTests(unittest.TestCase):
 class RawScreencapTests(unittest.TestCase):
     """The fast capture path reinterprets a raw framebuffer, so it has to
     be strict about headers rather than trusting the byte count."""
+
+    def setUp(self):
+        # The frames here are tiny; scaling them is ScreenSizeTests' business.
+        p = mock.patch.object(AdbClient, "_to_base", lambda self, frame: frame)
+        p.start()
+        self.addCleanup(p.stop)
 
     @staticmethod
     def _buffer(width, height, header_words, fmt=1):
