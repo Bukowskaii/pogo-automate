@@ -425,6 +425,12 @@ class CloseButtonTests(unittest.TestCase):
                 self.assertIsNotNone(match)
                 self.assertAlmostEqual(match.center[0], 540, delta=5)
 
+    def test_the_weekly_summary_cards_bigger_x(self):
+        # Captured live on the S20 FE; everything but the card's foot is blanked.
+        x, y = find_close_button(cv2.imread(str(FIXTURES / "weekly_summary_1080x2400.png"))).center
+        self.assertAlmostEqual(x, 540, delta=5)
+        self.assertAlmostEqual(y, 2075, delta=5)
+
     def test_not_found_without_one(self):
         rng = np.random.default_rng(0)
         self.assertIsNone(find_close_button(rng.integers(0, 255, (2340, 1080, 3), np.uint8)))

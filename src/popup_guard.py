@@ -68,6 +68,10 @@ CLOSE_THRESHOLD = 0.70
 # The sort menu is the one known screen whose X is bottom-RIGHT.
 CLOSE_REGION_BY_SCREEN = {"friends_sort_menu": (0.75, 0.86, 1.0, 0.97)}
 CLOSE_TEMPLATES = ("close_x_icon_solid", "close_x_icon_outline")
+# The weekly Adventure Sync summary's X: bigger, in a filled teal circle, and
+# high enough that CLOSE_REGION cuts it in half.
+TEAL_X = "close_x_icon_teal"
+TEAL_X_REGION = (0.38, 0.80, 0.62, 0.97)
 # The startup warning's only button. "OK" is looked for on this one screen
 # and never on an unknown card.
 SAFETY_WARNING = "safety_warning"
@@ -105,7 +109,9 @@ def find_close_button(img, screen=None):
         return find(img, "safety_warning_ok", region=WARNING_OK_REGION, scales=SCALE_SEARCH)
     region = CLOSE_REGION_BY_SCREEN.get(screen, CLOSE_REGION)
     hits = [m for m in (find(img, t, threshold=CLOSE_THRESHOLD, region=region) for t in CLOSE_TEMPLATES) if m]
-    return max(hits, key=lambda m: m.score) if hits else None
+    if hits:
+        return max(hits, key=lambda m: m.score)
+    return find(img, TEAL_X, region=TEAL_X_REGION) if screen is None else None
 
 
 def read_screen(nav, img=None):
