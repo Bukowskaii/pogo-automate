@@ -623,8 +623,11 @@ class TintedRowTests(unittest.TestCase):
 
     def test_the_height_band_barely_touches_real_rows(self):
         """The band must reject distortion without discarding legitimate
-        two-line rows."""
+        two-line rows. The Friend Requests banner is not a friend's row (it
+        stays pinned for a whole scan while requests are waiting), so
+        rejecting it doesn't count."""
         from src import friends_list_parser as flp
+        from tools.scan_friends import _rows_overlapping
         corpus = sorted(config.SCREENSHOTS_DIR.glob("scan_*/scroll_*.png"))
         if len(corpus) < 50:
             self.skipTest("no saved scan captures to check against")
@@ -634,6 +637,10 @@ class TintedRowTests(unittest.TestCase):
             if img is None:
                 continue
             bounds = flp.row_bounds(img)
+            banner = [b for b in flp.tinted_bands(img)
+                      if flp.classify_tinted_band(img, b) == "friend_requests"]
+            skip = _rows_overlapping(bounds, banner)
+            bounds = [b for i, b in enumerate(bounds) if i not in skip]
             total += len(bounds)
             dropped += len(bounds) - len(flp.plausible_rows(bounds))
         self.assertLess(dropped / max(total, 1), 0.02,
@@ -1098,8 +1105,11 @@ class ActiveInviteTests(unittest.TestCase):
                 found[path.parent.name + "/" + path.name] = [
                     flp.classify_tinted_band(img, b) for b in bands]
 
-        self.assertLess(len(found) / max(readable, 1), self.MAX_TINTED_FRACTION,
-                        f"{len(found)} of {readable} readable captures read as having a "
+        # The Friend Requests banner is pinned for a whole scan while requests
+        # are waiting, so a capture with nothing else tinted isn't a misfire.
+        suspect = [kinds for kinds in found.values() if set(kinds) != {"friend_requests"}]
+        self.assertLess(len(suspect) / max(readable, 1), self.MAX_TINTED_FRACTION,
+                        f"{len(suspect)} of {readable} readable captures read as having a "
                         "tinted row -- the detector is firing on ordinary screen furniture")
 
         # Whatever IS flagged must be identifiable, because the response
