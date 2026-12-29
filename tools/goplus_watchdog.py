@@ -107,14 +107,14 @@ def _read_overworld_goplus(nav, profile, log, label="check"):
     gift-sending flow) can leave the screen in all kinds of transient
     states between polls, and this watchdog must never act on
     anything less than a clean, confident overworld read."""
-    state = read_screen(nav)
+    img = nav.capture()  # one frame for both answers
+    state = read_screen(nav, img)
     if state == AMBIGUOUS:
         log(f"  {label}: could not identify screen (matched more than one)")
         return state, None
     if state != "overworld":
         log(f"  {label}: on '{state}', not overworld")
         return state, None
-    img = nav.capture()
     box = goplus_probe.find_dot_box(img, profile)
     if box is None:
         log(f"  {label}: overworld, but GO Plus icon not found in HUD column")
@@ -153,10 +153,10 @@ def check_once(adb, nav, profile, log, confirm_samples=3, confirm_interval=2.0):
             return screen, None
 
     img = nav.capture()
-    point = goplus_probe.goplus_tap_point(img, profile)
-    if point is None:
-        log("  GO Plus icon not found on final capture -- not tapping")
+    if read_screen(nav, img) != "overworld" or goplus_probe.goplus_state(img, profile) != "disconnected":
+        log("  no longer disconnected on the final capture -- not tapping")
         return screen, None
+    point = goplus_probe.goplus_tap_point(img, profile)
     x, y = point
     log(f"  confirmed disconnected across {confirm_samples} samples -- tap point 'goplus_icon' @ ({x},{y})")
     adb.tap(x, y)

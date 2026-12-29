@@ -5,9 +5,7 @@ A point measured by hand with tools/calibrate.py wins; otherwise it's
 worked out from the screen's height (see _FROM_BOTTOM).
 """
 
-import json
-
-from . import config
+from . import config, jsonfile
 
 
 def profile_key_for(adb):
@@ -37,13 +35,7 @@ def _worked_out(profile_key, name):
 
 
 def _load_all():
-    if config.CALIBRATION_FILE.exists():
-        return json.loads(config.CALIBRATION_FILE.read_text())
-    return {}
-
-
-def _save_all(data):
-    config.CALIBRATION_FILE.write_text(json.dumps(data, indent=2, sort_keys=True))
+    return jsonfile.load(config.CALIBRATION_FILE)
 
 
 def has_profile(profile_key):
@@ -67,7 +59,8 @@ def get(profile_key, name):
 
 
 def set_point(profile_key, name, x, y):
-    data = _load_all()
-    data.setdefault(profile_key, {})[name] = [int(x), int(y)]
-    _save_all(data)
-    return data[profile_key]
+    def change(data):
+        points = data.setdefault(profile_key, {})
+        points[name] = [int(x), int(y)]
+        return points
+    return jsonfile.update(config.CALIBRATION_FILE, change)

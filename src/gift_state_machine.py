@@ -904,6 +904,9 @@ class GiftStateMachine:
         self._tap_template("send_confirm_pill")
         return self._verify_landed("confirm_send", {"friend_detail"})
 
+    VERIFY_LOOKS = 7
+    GREY_LOOKS = 3
+
     def verify_send_succeeded(self):
         """Read-only recheck after confirm_send: landing back on
         friend_detail is NOT proof the gift actually sent (a live run
@@ -912,12 +915,15 @@ class GiftStateMachine:
         disabled. Taps nothing, so it's safe to call repeatedly and
         must never be counted as processing a new friend.
 
-        Samples repeatedly and trusts the first 'disabled' reading --
-        same rendering-delay reasoning as _settle_send_gift_state, just
-        waiting for the opposite state to land."""
+        An icon that is still fading in also reads disabled (see
+        _settle_send_gift_state), so one such reading proves nothing: it
+        has to hold for GREY_LOOKS in a row."""
         self._require_state("verify_send_succeeded", {"friend_detail"})
-        for i in range(5):
-            if color_probe.send_gift_state(self.nav.capture(), self.profile) == "disabled":
+        grey = 0
+        for _ in range(self.VERIFY_LOOKS):
+            state = color_probe.send_gift_state(self.nav.capture(), self.profile)
+            grey = grey + 1 if state == "disabled" else 0
+            if grey >= self.GREY_LOOKS:
                 return True
             time.sleep(0.3)
         return False

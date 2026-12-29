@@ -56,6 +56,19 @@ def start_child(serial, name, adb_path):
     return proc
 
 
+def stop_child(proc):
+    """Stops a phone's watchdog and the gift run it may have started,
+    which would otherwise carry on without it."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
 class Phone:
     """One phone's watchdog process, and when it may next be started."""
 
@@ -67,9 +80,10 @@ class Phone:
 
 
 class Manager:
-    def __init__(self, log, start, load=devices.load, clock=time.monotonic):
+    def __init__(self, log, start, stop=stop_child, load=devices.load, clock=time.monotonic):
         self.log = log
         self.start = start  # start(serial, name) -> process
+        self.stop_child = stop
         self.load = load
         self.clock = clock
         self.phones = {}
@@ -95,10 +109,9 @@ class Manager:
                 phone.proc = self.start(serial, name)
                 phone.started = now
 
-    @staticmethod
-    def _stop(phone):
+    def _stop(self, phone):
         if phone.proc is not None and phone.proc.poll() is None:
-            phone.proc.terminate()
+            self.stop_child(phone.proc)
 
     def stop(self):
         for phone in self.phones.values():

@@ -76,11 +76,13 @@ def load_events(path=None):
 
 
 def summarize(path=None):
-    """Returns {friend_name: {"sent": n, "skipped": n, "last_seen": iso_str}}."""
+    """Returns {(account, friend_name): {"sent": n, "skipped": n,
+    "last_seen": iso_str}}. The account is "" on rows from before it was
+    recorded."""
     stats = {}
     for row in load_events(path):
-        name = row["friend_name"]
-        entry = stats.setdefault(name, {"sent": 0, "skipped": 0, "last_seen": row["timestamp"]})
+        key = (row.get("account") or "", row["friend_name"])
+        entry = stats.setdefault(key, {"sent": 0, "skipped": 0, "last_seen": row["timestamp"]})
         if row["sent"] == "True":
             entry["sent"] += 1
         else:

@@ -1,13 +1,12 @@
 """Locate reference button/icon images inside a device screenshot."""
 
-import json
 from dataclasses import dataclass
 from functools import lru_cache
 
 import cv2
 import numpy as np
 
-from . import config
+from . import config, jsonfile
 
 
 @dataclass
@@ -136,7 +135,7 @@ def _load_scale_hints():
         return
     _hints_loaded = True
     try:
-        stored = json.loads(_hints_path().read_text())
+        stored = jsonfile.load(_hints_path())
     except (OSError, ValueError):
         return  # no cache yet, or an unreadable one -- re-probing is cheap
     for frame, entries in stored.items():
@@ -148,13 +147,20 @@ def _load_scale_hints():
             _SCALE_HINTS[(name, (h, w))] = float(scale)
 
 
-def _save_scale_hints():
-    stored = {}
-    for (name, (h, w)), scale in _SCALE_HINTS.items():
-        stored.setdefault(f"{h}x{w}", {})[name] = scale
+def _save_scale_hint(key, scale):
+    """Stores one hint, or drops it if scale is None. Only that one: the
+    file also holds what other phones' runs learned meanwhile."""
+    name, (h, w) = key
+
+    def change(stored):
+        entries = stored.setdefault(f"{h}x{w}", {})
+        if scale is None:
+            entries.pop(name, None)
+        else:
+            entries[name] = scale
     try:
-        _hints_path().write_text(json.dumps(stored, indent=2, sort_keys=True))
-    except OSError:
+        jsonfile.update(_hints_path(), change)
+    except (OSError, ValueError):
         pass  # a cache that can't be written is not worth failing a run over
 
 
@@ -284,12 +290,12 @@ def find(screenshot, template_name, threshold=config.DEFAULT_MATCH_THRESHOLD, re
     if scale != 1.0:
         if _SCALE_HINTS.get(hint_key) != scale:
             _SCALE_HINTS[hint_key] = scale
-            _save_scale_hints()
+            _save_scale_hint(hint_key, scale)
     else:
         # Native works again (e.g. the layout that shrank this element is
         # gone) -- drop the hint so we stop paying for the extra attempt.
         # pop, not del: find() runs on several threads at once during a
         # friends-list parse (see friends_list_parser._OCR_POOL).
         if _SCALE_HINTS.pop(hint_key, None) is not None:
-            _save_scale_hints()
+            _save_scale_hint(hint_key, None)
     return Match(x=x + offset_x, y=y + offset_y, width=w, height=h, score=score)

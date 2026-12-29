@@ -63,6 +63,8 @@ class SendGiftFlow:
         # faster, and exact where OCR is only best-effort (see
         # src.account_ocr's docstring).
         self.account_name = account
+        self.recheck_account = False  # set once the run has been interrupted
+        self.confirming = None  # (friend_name, status) once a send has been confirmed
 
     def _delay(self):
         time.sleep(random.uniform(*config.ACTION_DELAY_RANGE))
@@ -122,11 +124,13 @@ class SendGiftFlow:
 
         Retrying a send is safe even if the failed attempt had in fact
         gone through: the retry re-reads the SEND GIFT icon first, sees
-        it disabled, and records a skip. It cannot double-send.
+        it disabled, and records that gift as sent (see self.confirming).
+        It cannot double-send.
 
         Bounded per run (not per friend) so a genuine, persistent
         breakage still stops the run promptly instead of grinding
         through the whole friends list retrying everyone."""
+        self.confirming = None
         try:
             return self.process_current_friend()
         except SendGiftFlowError as exc:
@@ -145,7 +149,12 @@ class SendGiftFlow:
 
     def process_current_friend(self):
         """Returns True if a gift was sent, False if SEND GIFT was
-        disabled for this friend."""
+        disabled for this friend.
+
+        If self.confirming is set, an earlier attempt at this same friend
+        got as far as confirming a send. SEND GIFT was active then, so if
+        it's disabled now, that attempt's gift did go out."""
+        earlier, self.confirming = self.confirming, None
         self._step("skip_preview", self.sm.skip_preview if self.sm else None)
         if self.dry_run:
             self._step("send_gift", None)
@@ -169,11 +178,16 @@ class SendGiftFlow:
             self.log(f"  friend name (OCR): '{friend_name}', status: {status}")
 
         result = self._step("send_gift", self.sm.send_gift)
+        if result == "friend_detail" and earlier:
+            self.log("  the first attempt's gift did go through")
+            self._record_history(earlier[0], sent=True, status=earlier[1])
+            return True
         if result == "friend_detail":
             self._record_history(friend_name, sent=False, status=status)
             return False  # disabled -- SEND GIFT had no effect
 
         self._step("pick_first_gift", self.sm.pick_first_gift)
+        self.confirming = (friend_name, status)
         self._step("confirm_send", self.sm.confirm_send)
 
         # Landing back on friend_detail after confirm_send is NOT proof
@@ -222,14 +236,25 @@ class SendGiftFlow:
                 self.sm.nav.capture, log=self.log,
                 ask=lambda text, img: questions.ask_now(self.adb.serial, text, account_ocr.name_picture(img)))
             self.log(f"  account: {self.account_name}")
+        elif self.recheck_account and self.track_history and self.sm:
+            accounts.check_still_on(self.account_name, self.sm.nav.capture, log=self.log)
+        self.recheck_account = False
         self._step("open_profile", self.sm.open_profile if self.sm else None)
         self._step("open_friends", self.sm.open_friends if self.sm else None)
+        self._clear_list()
         self._step("ensure_gift_sort", self.sm.ensure_gift_sort if self.sm else None)
         if self.sm and self.sm.everyone_has_a_gift():
             self.log("Stopping: everyone on the friends list already has a gift from us.")
             return False
+        self._clear_list()
         self._step("enter_first_friend", self.sm.enter_first_friend if self.sm else None)
         return True
+
+    def _clear_list(self):
+        """Closes a trade request lying over the friends list, which would
+        swallow every tap on it."""
+        if self.sm:
+            self.sm.dismiss_blocking_overlay("friends_list")
 
     def _walk_friends(self):
         skipped_in_a_row = 0
@@ -288,7 +313,7 @@ class SendGiftFlow:
                 # left us (it may even have restarted). The list is sorted
                 # by who can still receive a gift, so this doesn't re-walk
                 # the friends already done.
-                navigate = True
+                navigate = self.recheck_account = True
         sent = self.sent
 
         self.log(f"Done. Sent {sent}, {self.actions_taken} action(s) taken, "
