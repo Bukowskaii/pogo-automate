@@ -24,7 +24,6 @@ and a retry rather than ending the run. See _run.
 """
 
 import gzip
-import json
 import re
 import subprocess
 import time
@@ -33,7 +32,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from src import config
+from src import config, jsonfile
 
 
 class AdbError(RuntimeError):
@@ -82,7 +81,7 @@ def is_network_transport(adb_serial):
 def load_wireless_devices(path=None):
     path = path or WIRELESS_DEVICES_FILE
     try:
-        return json.loads(path.read_text())
+        return jsonfile.load(path)
     except (OSError, ValueError):
         return {}
 
@@ -93,11 +92,12 @@ def remember_wireless_address(hw_serial, address, path=None):
     if not hw_serial or ":" not in address or "._adb-tls-connect." in address:
         return
     path = path or WIRELESS_DEVICES_FILE
-    known = load_wireless_devices(path)
-    if known.get(hw_serial) == address:
+    if load_wireless_devices(path).get(hw_serial) == address:
         return
-    known[hw_serial] = address
-    path.write_text(json.dumps(known, indent=2, sort_keys=True) + "\n")
+    try:
+        jsonfile.update(path, lambda known: known.update({hw_serial: address}))
+    except ValueError:  # the file is damaged; start it again
+        jsonfile.save(path, {hw_serial: address})
 
 
 @dataclass

@@ -28,7 +28,7 @@ from src.app_focus import AppWaiter  # noqa: E402
 from src.navigator import Navigator  # noqa: E402
 from src.phone_lock import PhoneBusyError, phone_lock  # noqa: E402
 from src.popup_guard import AMBIGUOUS, MAX_ATTEMPTS, PopupGuard, find_close_button  # noqa: E402
-from tools.goplus_watchdog import GIFT_RUN_COOLDOWN_S, RECONNECT_CONFIRM_S, RETRY_WINDOW_S, GiftRunner, ReconnectMonitor  # noqa: E402
+from tools.goplus_watchdog import GIFT_RUN_COOLDOWN_S, RECONNECT_CONFIRM_S, RETRY_WINDOW_S, GiftRunner, ReconnectMonitor, check_once  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
 POGO = "mCurrentFocus=Window{1 u0 com.nianticlabs.pokemongo/x.UnityMainActivity}"
@@ -438,6 +438,29 @@ class CloseButtonTests(unittest.TestCase):
         img = cv2.imread(str(FIXTURES / "gift_picker_1080x2340.png"))
         img[2090:2260, 440:640] = img[2050, 540]
         self.assertIsNone(find_close_button(img))
+
+
+class GoPlusTapTests(unittest.TestCase):
+    """Tapping a connected GO Plus disconnects it, so the frame the tap is
+    aimed on has to say it's disconnected too."""
+
+    def taps(self, *frames):
+        """Each frame is (screen, GO Plus state)."""
+        frames, taps = iter(frames), []
+        nav = SimpleNamespace(capture=lambda: next(frames), identify=lambda screenshot: screenshot[0])
+        probe = "tools.goplus_watchdog.goplus_probe."
+        with mock.patch(probe + "find_dot_box", lambda img, profile: (0, 0, 2, 2)), \
+                mock.patch(probe + "dot_mean_bgr", lambda img, box: (0, 0, 0)), \
+                mock.patch(probe + "goplus_state", lambda img, profile: img[1]), \
+                mock.patch("tools.goplus_watchdog.time.sleep"):
+            result = check_once(SimpleNamespace(tap=lambda x, y: taps.append((x, y))), nav, None, lambda m: None)
+        return result[1], len(taps)
+
+    def test_only_taps_if_the_last_look_is_still_disconnected(self):
+        off, on = ("overworld", "disconnected"), ("overworld", "connected")
+        self.assertEqual(self.taps(off, off, off, off), ("tapped", 1))
+        self.assertEqual(self.taps(off, off, off, on), (None, 0))
+        self.assertEqual(self.taps(off, off, off, ("gift_picker", "disconnected")), (None, 0))
 
 
 class GiftRunnerTests(unittest.TestCase):

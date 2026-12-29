@@ -25,10 +25,11 @@ def load(path=None):
 
 
 def update(serial, path=None, **fields):
-    path = path or DEVICES_FILE
-    devices = load(path)
-    devices.setdefault(serial, {"name": serial, "watch": True}).update(fields)
-    jsonfile.save(path, devices)
+    jsonfile.update(path or DEVICES_FILE, lambda devices: _entry(devices, serial).update(fields))
+
+
+def _entry(devices, serial):
+    return devices.setdefault(serial, {"name": serial, "watch": True})
 
 
 def unsupported_shape(adb):
@@ -47,9 +48,9 @@ def calibration(serial, size, path=None):
 
 
 def set_calibration(serial, size, problem=None, path=None):
-    sizes = load(path or DEVICES_FILE).get(serial, {}).get("sizes", {})
-    sizes[size] = {"ok": problem is None, "date": date.today().isoformat(), "problem": problem}
-    update(serial, path, sizes=sizes)
+    result = {"ok": problem is None, "date": date.today().isoformat(), "problem": problem}
+    jsonfile.update(path or DEVICES_FILE,
+                    lambda devices: _entry(devices, serial).setdefault("sizes", {}).update({size: result}))
 
 
 def ready(serial, size, path=None):
@@ -69,11 +70,7 @@ def not_ready(adb):
 
 
 def forget(serial, path=None):
-    path = path or DEVICES_FILE
-    devices = load(path)
-    found = devices.pop(serial, None) is not None
-    jsonfile.save(path, devices)
-    return found
+    return jsonfile.update(path or DEVICES_FILE, lambda devices: devices.pop(serial, None) is not None)
 
 
 class Enroller:

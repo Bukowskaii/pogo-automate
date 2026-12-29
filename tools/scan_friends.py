@@ -227,7 +227,7 @@ def scan(adb, log, max_scrolls=None, debug_dir=None, account=None):
     waiter.run(enter_list)
 
     if debug_dir is None:
-        debug_dir = config.SCREENSHOTS_DIR / f"scan_{datetime.now():%Y%m%d_%H%M%S}"
+        debug_dir = config.SCREENSHOTS_DIR / f"scan_{datetime.now():%Y%m%d_%H%M%S}_{adb.serial}"
     debug_dir.mkdir(parents=True, exist_ok=True)
     log(f"Debug screenshots: {debug_dir}")
 
@@ -245,19 +245,29 @@ def scan(adb, log, max_scrolls=None, debug_dir=None, account=None):
 
     lost_place = False  # another app took over; re-enter the list first
     top_scroll = 0  # scroll_count when we were last at the top of the list
+    deepest = 0  # the furthest from the top we've been, in scrolls
     catch_up_until = -1
+
+    def restart_from_top():
+        nonlocal at_list_top, prev_raw_names, catch_up_until, top_scroll, no_new_streak, deepest
+        # Off the list long enough for somebody to have switched accounts.
+        sm.ensure_overworld()
+        accounts.check_still_on(account_name, sm.nav.capture, log=log)
+        enter_list()
+        at_list_top = True
+        prev_raw_names = None
+        no_new_streak = 0
+        # Nothing on the way back down is new; that isn't the end
+        # of the list, nor the list jumping backwards.
+        deepest = max(deepest, scroll_count - top_scroll)
+        catch_up_until = scroll_count + deepest + CATCH_UP_MARGIN
+        top_scroll = scroll_count
 
     while max_scrolls is None or scroll_count < max_scrolls:
         try:
             if lost_place:
-                enter_list()
+                restart_from_top()
                 lost_place = False
-                at_list_top = True
-                prev_raw_names = None
-                # Nothing on the way back down is new; that isn't the end
-                # of the list, nor the list jumping backwards.
-                catch_up_until = scroll_count + (scroll_count - top_scroll) + CATCH_UP_MARGIN
-                top_scroll = scroll_count
             # A pending Remote Trade Request drops a modal over the list: the
             # list greys out behind it (often still showing its loading
             # spinner), row dividers stop making sense, and the whole capture
@@ -291,9 +301,7 @@ def scan(adb, log, max_scrolls=None, debug_dir=None, account=None):
                 if sm.state != "friends_list":
                     log("  left friends_list during the wait -- "
                         "re-navigating, will re-scroll from the top of the list")
-                    enter_list()
-                    at_list_top = True
-                    prev_raw_names = None
+                    restart_from_top()
                 img = sm.nav.capture()
                 trade_bands, _ = _classify_tinted_rows(img, log)
             cv2.imwrite(str(debug_dir / f"scroll_{scroll_count:04d}.png"), img)

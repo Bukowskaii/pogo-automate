@@ -104,10 +104,10 @@ def cmd_gift_report(args, adb):
         print("No gift history recorded yet -- run `python run.py gifts` first.")
         return
     order = "sent" if args.sort == "most" else "skipped"
-    rows = sorted(stats.items(), key=lambda kv: kv[1][order], reverse=(args.sort == "most"))
-    print(f"{'friend':<30}{'sent':>6}{'skipped':>9}  last_seen")
-    for name, s in rows:
-        print(f"{name:<30}{s['sent']:>6}{s['skipped']:>9}  {s['last_seen']}")
+    rows = sorted(stats.items(), key=lambda kv: (-kv[1][order], kv[0]))
+    print(f"{'account':<17}{'friend':<30}{'sent':>6}{'skipped':>9}  last_seen")
+    for (account, name), s in rows:
+        print(f"{account or '(unknown)':<17}{name or '(unreadable)':<30}{s['sent']:>6}{s['skipped']:>9}  {s['last_seen']}")
 
 
 def build_parser():

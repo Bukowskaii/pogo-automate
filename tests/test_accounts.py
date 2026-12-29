@@ -105,7 +105,7 @@ class Tracking(unittest.TestCase):
         self.asked, self.cleared = [], []
         self.tracker = accounts.AccountTracker(
             lambda m: None, ask=lambda t, i: self.asked.append(t), answered=lambda: self.cleared.append(1),
-            clock=lambda: self.now, identify=lambda seen, known: seen, load=lambda: self.known)
+            identify=lambda seen, known: seen, load=lambda: self.known)
 
     def see(self, *reads):
         for r in reads:
@@ -141,14 +141,30 @@ class Tracking(unittest.TestCase):
         self.assertEqual(self.account(), "NewAccount")
         self.assertTrue(self.cleared)
 
-    def test_stale_and_gifts_off(self):
+    def test_unreadable_right_now_and_gifts_off(self):
         self.see(*[("known", MAR)] * 2)
-        self.see(*[(None, None)] * 31)
+        self.see((None, None))  # somebody may just have switched
         self.assertIsNone(self.account())
         self.see(("known", MAR))
         self.assertEqual(self.account(), MAR)
         self.known[MAR]["gifts"] = False
         self.assertIsNone(self.account())
+
+
+class StillOn(unittest.TestCase):
+    def check(self, *reads):
+        looks = iter(reads)
+        with mock.patch.object(accounts, "load", lambda: dict(KNOWN)), \
+                mock.patch.object(accounts, "identify", lambda shot, known: next(looks)):
+            accounts.check_still_on(MAR, lambda: None, log=lambda m: None, sleep=lambda s: None)
+
+    def test_same_account_even_if_it_takes_a_few_looks(self):
+        self.check((None, None), ("new", "Junk1"), ("known", MAR))
+
+    def test_switched_or_unreadable_stops_the_run(self):
+        for reads in ([("known", PEB)], [("new", "Stranger")] * 4, [(None, None)] * 4):
+            with self.subTest(reads), self.assertRaises(accounts.AccountNotConfirmed):
+                self.check(*reads)
 
 
 if __name__ == "__main__":

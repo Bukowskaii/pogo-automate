@@ -70,7 +70,7 @@ To change things, run these with `.venv\Scripts\python.exe`:
 | `-m tools.devices phone SERIAL --watch off` | Leaves a phone alone |
 | `-m tools.devices calibrate SERIAL` | Checks a phone's screen again, for example after a game update |
 | `-m tools.devices account NAME --gifts off` | Turns automatic gift runs off for an account |
-| `run.py gift-report` | Shows who receives the most and fewest gifts |
+| `run.py gift-report` | Shows the friends skipped most often, per account (`--sort most`: who gets the most gifts) |
 
 ## Your data
 
