@@ -1,11 +1,18 @@
+import contextlib
+import io
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
 
-from src import accounts, devices, jsonfile, questions
+import run
+from src import accounts, config, devices, gift_history, jsonfile, questions, run_logger, sheets_log
 from src.adb_client import AdbError
 from tools import confirm_account, watchdog
 from tools.goplus_watchdog import GiftRunner
@@ -87,7 +94,7 @@ class FakeProc:
 class Managing(unittest.TestCase):
     def setUp(self):
         self.now, self.list, self.started = 0.0, {"A": {"name": "a"}, "B": {"name": "b"}}, []
-        self.m = watchdog.Manager(lambda m: None, self.start, load=lambda: self.list, clock=lambda: self.now)
+        self.m = watchdog.Manager(lambda m: None, self.start, stop=FakeProc.terminate, load=lambda: self.list, clock=lambda: self.now)
 
     def start(self, serial, name):
         self.started.append((serial, FakeProc()))
@@ -125,6 +132,67 @@ class Managing(unittest.TestCase):
         self.list["A"] = {"name": "a", "watch": False}
         self.m.tick()
         self.assertEqual([p.terminated for _, p in self.started], [True, False])
+
+
+class Stopping(unittest.TestCase):
+    def test_the_gift_run_stops_with_its_watchdog(self):
+        """child -> grandchild, like watchdog -> gift run."""
+        child = ("import subprocess, sys; subprocess.run([sys.executable, '-c', "
+                 "'import os, time; print(os.getpid(), flush=True); time.sleep(60)'])")
+        proc = subprocess.Popen([sys.executable, "-c", child], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(proc.stdout.close)
+        grandchild = proc.stdout.readline().strip()
+        self.assertTrue(grandchild.isdigit())
+        watchdog.stop_child(proc)
+        # The pipe only ends once every process holding it is gone.
+        ended = threading.Thread(target=proc.stdout.read, daemon=True)
+        ended.start()
+        ended.join(10)
+        self.assertFalse(ended.is_alive(), "the grandchild is still running")
+
+
+class SharedFiles(TempFiles):
+    def test_two_programs_changing_one_file_lose_nothing(self):
+        path = self.dir / "shared.json"
+        code = ("import sys; from pathlib import Path; from src import jsonfile\n"
+                "for i in range(25): jsonfile.update(Path(sys.argv[1]), lambda d: d.update({sys.argv[2] + str(i): i}))")
+        procs = [subprocess.Popen([sys.executable, "-c", code, str(path), who], cwd=config.ROOT_DIR) for who in "abc"]
+        self.assertEqual([p.wait() for p in procs], [0, 0, 0])
+        self.assertEqual(len(jsonfile.load(path)), 75)
+
+    def test_calibrating_a_second_size_keeps_the_first(self):
+        path = self.dir / "devices.json"
+        devices.set_calibration("A", "1080x2000", path=path)
+        devices.set_calibration("A", "1440x3200", problem="too odd", path=path)
+        self.assertEqual({s: r["ok"] for s, r in devices.load(path)["A"]["sizes"].items()},
+                         {"1080x2000": True, "1440x3200": False})
+
+
+class RunLogs(TempFiles):
+    def test_runs_starting_together_get_a_file_each(self):
+        with mock.patch.object(config, "LOG_DIR", self.dir), \
+                mock.patch.object(run_logger, "datetime", mock.Mock(now=lambda: datetime(2026, 1, 2, 3, 4, 5))), \
+                contextlib.redirect_stdout(io.StringIO()):
+            for text in ("one", "two"):
+                run_logger.make_run_logger(prefix="gifts")(text)
+        logs = {p.name: p.read_text(encoding="utf-8") for p in self.dir.glob("*.log")}
+        self.assertEqual(sorted(logs), ["gifts_20260102_030405.log", "gifts_20260102_030405_2.log"])
+        self.assertNotIn("two", logs["gifts_20260102_030405.log"])
+
+
+class GiftReport(TempFiles):
+    def test_most_skipped_first_and_accounts_apart(self):
+        path = self.dir / "gifts.csv"
+        for account, friend, sent in [("A", "Ann", True), ("A", "Ann", False), ("B", "Ann", True),
+                                      ("B", "Bob", False), ("B", "Bob", False), (None, "Old", True)]:
+            with mock.patch.object(sheets_log, "log_row"):  # never the real Sheet
+                gift_history.record_event(friend, sent, account=account, path=path)
+        out = io.StringIO()
+        with mock.patch.object(config, "GIFT_HISTORY_FILE", path), contextlib.redirect_stdout(out):
+            run.cmd_gift_report(mock.Mock(sort="skipped"), None)
+        rows = [line.split()[:4] for line in out.getvalue().splitlines()[1:]]
+        self.assertEqual(rows, [["B", "Bob", "0", "2"], ["A", "Ann", "1", "1"],
+                                ["(unknown)", "Old", "1", "0"], ["B", "Ann", "1", "0"]])
 
 
 class Asking(TempFiles):

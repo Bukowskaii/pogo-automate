@@ -25,8 +25,6 @@ HINT_RATIO = 0.5
 # Checks in a row that must agree before acting on a change.
 KNOWN_CHECKS = 2
 NEW_CHECKS = 3
-# An account not re-read for this long isn't trusted to still be there.
-FRESH_S = 1800
 
 
 def load(path=None):
@@ -36,13 +34,12 @@ def load(path=None):
 
 
 def save_account(name, gifts, alias=None, path=None):
-    path = path or ACCOUNTS_FILE
-    accounts = load(path)
-    entry = accounts.setdefault(name, {"gifts": bool(gifts), "aliases": []})
-    entry["gifts"] = bool(gifts)
-    if alias and alias != name and alias not in entry["aliases"]:
-        entry["aliases"].append(alias)
-    jsonfile.save(path, accounts)
+    def change(accounts):
+        entry = accounts.setdefault(name, {"gifts": bool(gifts), "aliases": []})
+        entry["gifts"] = bool(gifts)
+        if alias and alias != name and alias not in entry["aliases"]:
+            entry["aliases"].append(alias)
+    jsonfile.update(path or ACCOUNTS_FILE, change)
 
 
 def similarity(a, b):
@@ -99,24 +96,24 @@ def identify(screenshot, accounts):
 class AccountTracker:
     """Follows the account on one phone, one overworld capture per check."""
 
-    def __init__(self, log, ask, answered, clock=time.monotonic, identify=identify, load=load):
+    def __init__(self, log, ask, answered, identify=identify, load=load):
         self.log = log
         self.ask = ask            # ask(text, screenshot): question for the user
         self.answered = answered  # answered(): drop any open question
-        self.clock = clock
         self.identify = identify
         self.load = load
         self.current = None
-        self.seen_at = None
+        self.read = False  # whether the latest check read `current` off the screen
         self.pending = None  # (kind, name) differing from current
         self.count = 0
 
     def see(self, screenshot):
+        self.read = False
         kind, name = self.identify(screenshot, self.load())
         if kind is None:
             return
         if kind == "known" and name == self.current:
-            self.seen_at = self.clock()
+            self.read = True
             self.pending, self.count = None, 0
             return
         same = self.pending is not None and self.pending[0] == kind and (
@@ -125,7 +122,7 @@ class AccountTracker:
         self.pending = (kind, name)
         if kind == "known" and self.count >= KNOWN_CHECKS:
             self.log(f"  account: {name}" + (f" (was {self.current})" if self.current else ""))
-            self.current, self.seen_at = name, self.clock()
+            self.current, self.read = name, True
             self.pending, self.count = None, 0
             self.answered()
         elif kind == "new" and self.count == NEW_CHECKS:
@@ -139,8 +136,9 @@ class AccountTracker:
             return None, "the account on this phone isn't confirmed yet"
         if self.pending:
             return None, "the account on this phone may just have changed"
-        if self.clock() - self.seen_at > FRESH_S:
-            return None, f"couldn't read the account name for {FRESH_S // 60} min"
+        if not self.read:
+            # Somebody may have switched accounts since it was last readable.
+            return None, "couldn't read the account name just now"
         if not self.load().get(self.current, {}).get("gifts"):
             return None, f"gifts are off for {self.current}"
         return self.current, None
@@ -178,3 +176,24 @@ def account_for_run(capture, ask, log=print, tries=4, wait_s=3, sleep=time.sleep
     if not name:
         raise AccountNotConfirmed("the account wasn't confirmed, so nothing was run or saved")
     return name
+
+
+def check_still_on(expected, capture, log=print, tries=4, wait_s=3, sleep=time.sleep):
+    """Raises AccountNotConfirmed unless the overworld that capture()
+    shows still has `expected` on it. For a run that was interrupted:
+    somebody may have switched accounts meanwhile."""
+    known = load()
+    known.setdefault(expected, {})  # --account takes names that aren't on the list
+    read = None
+    for attempt in range(tries):
+        if attempt:
+            sleep(wait_s)
+        kind, name = identify(capture(), known)
+        if name == expected:
+            log(f"  account: still {expected}")
+            return
+        read = name or read
+        if kind == "known":
+            break
+    raise AccountNotConfirmed(f"this run was for {expected}, but after the interruption the phone shows "
+                              f"{read or 'a name that could not be read'}")

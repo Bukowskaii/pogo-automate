@@ -8,6 +8,7 @@ config.LOG_DIR, so a run can be debugged after the fact from the log
 file alone.
 """
 
+import itertools
 import traceback
 from contextlib import contextmanager
 from datetime import datetime
@@ -38,9 +39,20 @@ def logged_failures(log):
         raise
 
 
+def _new_file(prefix):
+    """A log file of this run's own: runs on two phones often start in the
+    same second, and used to write into one file."""
+    name = f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}"
+    for n in itertools.count(1):
+        path = config.LOG_DIR / (f"{name}.log" if n == 1 else f"{name}_{n}.log")
+        try:
+            return path, path.open("x", encoding="utf-8")
+        except FileExistsError:
+            pass
+
+
 def make_run_logger(prefix="run"):
-    path = config.LOG_DIR / f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}.log"
-    f = path.open("a", encoding="utf-8")
+    path, f = _new_file(prefix)
 
     def log(message):
         line = f"[{datetime.now():%H:%M:%S}] {message}"

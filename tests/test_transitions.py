@@ -12,6 +12,7 @@ stopped, and stdlib unittest keeps them runnable in the existing venv:
 """
 
 import sys
+import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -920,6 +921,69 @@ class SheetsLogTests(unittest.TestCase):
         self.assertEqual(len(posted), 1)
 
 
+class VerifySendTests(unittest.TestCase):
+    def verify(self, *states):
+        from src import color_probe
+        looks = iter(states)
+        sm = make_sm(FakeNav("friend_detail"))
+        with mock.patch.object(color_probe, "send_gift_state", lambda img, profile: next(looks, states[-1])), \
+                mock.patch("src.gift_state_machine.time.sleep"):
+            return sm.verify_send_succeeded()
+
+    def test_grey_has_to_last(self):
+        self.assertTrue(self.verify("disabled"))
+        self.assertTrue(self.verify("active", "active", "disabled"))
+        # Not sent: grey only while the button was still fading in.
+        self.assertFalse(self.verify("disabled", "active"))
+        self.assertFalse(self.verify("disabled", "disabled", "active"))
+        self.assertFalse(self.verify("active"))
+
+
+class ScanRestartTests(unittest.TestCase):
+    """A list 30 screens long, left at screen 20 during an invite wait."""
+
+    def test_leaving_the_list_during_an_invite_wait_is_not_a_jump_backwards(self):
+        from tools import scan_friends as sf
+        pos, invites, checked, recorded = [0], [20], [], []
+        sm = make_sm(FakeNav("friends_list"))
+        states = ["friends_list"]
+        sm.ensure_overworld = sm.open_profile = lambda: None
+        sm.dismiss_blocking_overlay = lambda screen: False
+
+        def open_friends():
+            pos[0], states[0] = 0, "friends_list"
+        sm.open_friends = open_friends
+
+        def tinted(img, log):
+            return ([], [(0, 200)]) if invites and pos[0] == invites[0] else ([], [])
+
+        def wait(nav, log):
+            invites.pop()
+            states[0] = "overworld"
+        adb = sm.adb
+        adb.screen_size = lambda: mock.Mock(height=2400)
+        adb.swipe = lambda *a: pos.__setitem__(0, min(pos[0] + 1, 30))
+        rows = lambda img, usable: [dict.fromkeys(
+            ("lucky_friend", "online", "gift_from_them", "gift_pending_from_me", "hearts_relative_fill"), 0)
+            | {"name": f"friend{pos[0] + i}"} for i in range(3)]
+        bounds = [(0, 340), (340, 680), (680, 1020)]
+        parser = sf.friends_list_parser
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(type(sm), "state", property(lambda self: states[0])), \
+                mock.patch.object(sf, "GiftStateMachine", lambda adb, log: sm), \
+                mock.patch.object(sf, "_classify_tinted_rows", tinted), \
+                mock.patch.object(sf, "_wait_for_invites_to_clear", wait), \
+                mock.patch.object(sf.accounts, "check_still_on", lambda name, *a, **k: checked.append(name)), \
+                mock.patch.object(sf.roster_history, "record_row", lambda row, **k: recorded.append(row["name"])), \
+                mock.patch.object(sf.sheets_log, "flush"), \
+                mock.patch.object(parser, "row_bounds", lambda img: bounds), \
+                mock.patch.object(parser, "parse_rows", rows), \
+                mock.patch.object(sf.time, "sleep"), mock.patch.object(sf.cv2, "imwrite"):
+            sf.scan(adb, lambda m: None, debug_dir=Path(tmp), account="Marigoldii")
+        self.assertEqual(sorted(recorded), sorted(f"friend{i}" for i in range(33)))
+        self.assertEqual(checked, ["Marigoldii"])
+
+
 class FlowRetryTests(unittest.TestCase):
     """A transient failure partway through one friend should cost that
     friend a retry, not end the run -- and must never turn into a second
@@ -938,6 +1002,8 @@ class FlowRetryTests(unittest.TestCase):
         flow.account_name = None
         flow.max_recoveries = max_recoveries
         flow.recoveries_used = 0
+        flow.recheck_account = False
+        flow.confirming = None
         flow.sm = make_sm(FakeNav("friend_detail"))
         self.shots = []
         flow.save_failure_shot = lambda: self.shots.append(flow.sm.nav.current)
@@ -959,6 +1025,71 @@ class FlowRetryTests(unittest.TestCase):
         self.assertTrue(flow.process_current_friend_with_retry())
         self.assertEqual(len(attempts), 2)
         self.assertEqual(flow.recoveries_used, 1)
+
+    def _confirm_times_out(self, icon_after):
+        """A send whose confirm never shows its result, retried with SEND
+        GIFT then reading `icon_after`. Returns (result, recorded sends)."""
+        flow = self._flow()
+        flow._delay = lambda: None
+        recorded = []
+        flow._record_history = lambda name, sent, status: recorded.append(sent)
+        opened = iter(["gift_picker", "friend_detail" if icon_after == "disabled" else "gift_picker"])
+        confirms = iter([TransitionError("After 'confirm_send', landed on 'gift_send_confirm'"), None])
+
+        def confirm():
+            result = next(confirms)
+            if result:
+                raise result
+        flow.sm.skip_preview = lambda: None
+        flow.sm.send_gift = lambda: next(opened)
+        flow.sm.pick_first_gift = lambda: None
+        flow.sm.confirm_send = confirm
+        flow.sm.verify_send_succeeded = lambda: True
+        flow.sm.back_to_friend_detail = lambda: True
+        return flow.process_current_friend_with_retry(), recorded, flow
+
+    def test_a_gift_that_went_out_after_all_is_recorded_as_sent(self):
+        result, recorded, flow = self._confirm_times_out("disabled")
+        self.assertEqual((result, recorded), (True, [True]))
+        # and the next friend, who really is disabled, is still a skip
+        flow.sm.send_gift = lambda: "friend_detail"
+        self.assertFalse(flow.process_current_friend_with_retry())
+        self.assertEqual(recorded, [True, False])
+
+    def test_a_gift_that_did_not_go_out_is_sent_once(self):
+        self.assertEqual(self._confirm_times_out("active")[:2], (True, [True]))
+
+    def _first_friend(self, flow, steps):
+        for name in ("ensure_overworld", "open_profile", "open_friends", "ensure_gift_sort", "enter_first_friend"):
+            setattr(flow.sm, name, lambda name=name: steps.append(name))
+        flow.sm.everyone_has_a_gift = lambda: False
+        flow.sm.dismiss_blocking_overlay = lambda screen: steps.append(f"clear {screen}")
+        flow._delay = lambda: None
+
+    def test_a_modal_over_the_list_is_cleared_before_each_use_of_it(self):
+        flow, steps = self._flow(), []
+        self._first_friend(flow, steps)
+        self.assertTrue(flow._go_to_first_friend())
+        self.assertEqual(steps, ["ensure_overworld", "open_profile", "open_friends", "clear friends_list",
+                                 "ensure_gift_sort", "clear friends_list", "enter_first_friend"])
+
+    def test_the_account_is_checked_again_after_an_interruption(self):
+        from src import accounts
+        flow, steps = self._flow(), []
+        self._first_friend(flow, steps)
+        flow.track_history, flow.account_name = True, "Marigoldii"
+        with mock.patch.object(accounts, "check_still_on") as check:
+            flow._go_to_first_friend()
+            check.assert_not_called()
+            flow.recheck_account = True
+            flow._go_to_first_friend()
+            flow._go_to_first_friend()
+            self.assertEqual(check.call_count, 1)
+            flow.recheck_account, check.side_effect = True, accounts.AccountNotConfirmed("other")
+            steps.clear()
+            with self.assertRaises(accounts.AccountNotConfirmed):
+                flow._go_to_first_friend()
+        self.assertEqual(steps, ["ensure_overworld"])
 
     def test_gives_up_once_the_run_budget_is_spent(self):
         flow = self._flow(max_recoveries=1)
@@ -1026,6 +1157,7 @@ class FlowRetryTests(unittest.TestCase):
         flow.sm.ensure_overworld = lambda: None
         self.assertEqual(flow.run(), 3)
         self.assertEqual(log, ["top", "sent", "waited", "top", "sent", "sent"])
+        self.assertTrue(flow.recheck_account)
         self.assertEqual(flow.recoveries_used, 0)
         self.assertEqual(self.shots, [])
 
