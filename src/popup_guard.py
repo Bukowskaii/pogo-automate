@@ -27,7 +27,9 @@ QUICK_STALL_S for a while. Every other rule still applies.
 Anything unknown (a dumpsys that won't parse, say) counts as "don't".
 
 Only the X is ever tapped -- never OK, CLAIM, or anything else, since on
-an unknown card those can accept or spend something. Some cards have no
+an unknown card those can accept or spend something. The one exception is
+MAYBE LATER, which always declines: the Weekly Challenge invitation has no
+X and ignores Back (seen live 2026-12-29). Some other cards have no
 X, just a button (the Weekly Challenge one: LET'S GO!). If the dimmed map
 is visible behind such a card, Android's Back key closes it without
 accepting anything (confirmed live 2026-12-22). Back is also tried, once,
@@ -72,6 +74,9 @@ CLOSE_TEMPLATES = ("close_x_icon_solid", "close_x_icon_outline")
 # high enough that CLOSE_REGION cuts it in half.
 TEAL_X = "close_x_icon_teal"
 TEAL_X_REGION = (0.38, 0.80, 0.62, 0.97)
+# Looked for only on a card with no X.
+MAYBE_LATER = "maybe_later"
+MAYBE_LATER_REGION = (0.2, 0.6, 0.8, 0.9)
 # The startup warning's only button. "OK" is looked for on this one screen
 # and never on an unknown card.
 SAFETY_WARNING = "safety_warning"
@@ -111,7 +116,10 @@ def find_close_button(img, screen=None):
     hits = [m for m in (find(img, t, threshold=CLOSE_THRESHOLD, region=region) for t in CLOSE_TEMPLATES) if m]
     if hits:
         return max(hits, key=lambda m: m.score)
-    return find(img, TEAL_X, region=TEAL_X_REGION) if screen is None else None
+    if screen is not None:
+        return None
+    return (find(img, TEAL_X, region=TEAL_X_REGION)
+            or find(img, MAYBE_LATER, region=MAYBE_LATER_REGION, scales=SCALE_SEARCH))
 
 
 def read_screen(nav, img=None):

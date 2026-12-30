@@ -4,7 +4,10 @@
 AdbClient.required_app is what notices: while it's set, taps and frames
 raise AppNotInFrontError unless that app has focus. The scripts catch
 that at the top of their loop, wait here, and carry on from a known
-screen."""
+screen.
+
+Gift runs also stand back when somebody touches the game itself: see
+AdbClient.watch_touches, whose PhoneTouchedError is waited out here too."""
 
 import time
 
@@ -35,7 +38,7 @@ class AppWaiter:
     def wait(self, exc):
         """Blocks until the app is back. Returns the seconds it took;
         re-raises `exc` once this run's waiting time is used up."""
-        self.log(f"PAUSED: {exc} -- waiting for it to be back and left alone for {SETTLED_S}s")
+        self.log(f"PAUSED: {exc} -- waiting until Pokemon GO is in front and has been left alone for a minute")
         started = self.clock()
         back_since = None
         while True:
@@ -46,7 +49,7 @@ class AppWaiter:
                 back_since = now
             if back_since is not None and now - back_since >= SETTLED_S:
                 self.waited += now - started
-                self.log(f"RESUMING: Pokemon GO is back after {now - started:.0f}s")
+                self.log(f"RESUMING: Pokemon GO is free after {now - started:.0f}s")
                 return now - started
             if self.waited + now - started >= self.max_wait_s:
                 self.log(f"Giving up: waited {self.max_wait_s / 60:.0f} min for Pokemon GO in total")

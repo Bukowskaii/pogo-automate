@@ -11,8 +11,9 @@ to give up*:
       everyone at the top (GiftStateMachine.everyone_has_a_gift). If that
       can't be told, config.CONSECUTIVE_SKIP_STOP_THRESHOLD skips in a row means
       we're out of gifts to send (see reasoning below), so stop
-    - another app in front pauses the run until the game is back, then it
-      starts again from the first friend (src.app_focus)
+    - another app in front, or somebody touching the game, pauses the run
+      until the phone is free, then it starts again from the first friend
+      (src.app_focus)
     - a hard actions-per-run safety cap independent of the above
       (config.max_actions_for_elapsed: grows with run time)
 
@@ -40,6 +41,7 @@ from src import account_ocr, accounts, color_probe, config, friend_detail_icons,
 from src.adb_client import AppNotInFrontError
 from src.app_focus import AppWaiter
 from src.gift_state_machine import GiftStateMachine, TransitionError
+from src.navigator import NavigatorError
 
 SendGiftFlowError = TransitionError
 
@@ -134,6 +136,7 @@ class SendGiftFlow:
         try:
             return self.process_current_friend()
         except SendGiftFlowError as exc:
+            self.adb.check_untouched()  # raises if somebody's tap caused it
             if self.recoveries_used >= self.max_recoveries:
                 self.log(f"Transient failure, but {self.recoveries_used} recoveries already used "
                          "this run -- treating this as a real failure and stopping.")
@@ -178,6 +181,9 @@ class SendGiftFlow:
             self.log(f"  friend name (OCR): '{friend_name}', status: {status}")
 
         result = self._step("send_gift", self.sm.send_gift)
+        if result == "friend_detail":
+            # Don't believe "disabled" if somebody moved the screen on.
+            self.adb.check_untouched()
         if result == "friend_detail" and earlier:
             self.log("  the first attempt's gift did go through")
             self._record_history(earlier[0], sent=True, status=earlier[1])
@@ -209,12 +215,13 @@ class SendGiftFlow:
     RELOAD_TIMEOUT_S = 90
 
     def _wait_for_app(self, exc):
-        """Another app took the screen: wait until the game is back."""
+        """Somebody else has the phone: wait until it's free."""
         while True:
             # Time spent waiting mustn't raise the actions-per-run cap.
             self.started_at += self.app_waiter.wait(exc)
             deadline = time.monotonic() + self.RELOAD_TIMEOUT_S
             try:
+                self.adb.watch_touches()
                 while self.sm._settled_state() is None and time.monotonic() < deadline:
                     if self.sm.nav.map_is_dimmed(self.sm.nav.capture()):
                         break  # a card over the map; ensure_overworld closes it
@@ -244,6 +251,7 @@ class SendGiftFlow:
         self._clear_list()
         self._step("ensure_gift_sort", self.sm.ensure_gift_sort if self.sm else None)
         if self.sm and self.sm.everyone_has_a_gift():
+            self.adb.check_untouched()
             self.log("Stopping: everyone on the friends list already has a gift from us.")
             return False
         self._clear_list()
@@ -282,6 +290,15 @@ class SendGiftFlow:
             elif not is_last:
                 self._step("next_friend", self.sm.next_friend if self.sm else None)
 
+    def _work_through_list(self, navigate):
+        try:
+            if navigate and self._go_to_first_friend() is False:
+                return
+            self._walk_friends()
+        except (SendGiftFlowError, NavigatorError, accounts.AccountNotConfirmed):
+            self.adb.check_untouched()  # raises if somebody's tap caused it
+            raise
+
     def run(self, resume=False):
         """resume=True skips navigation back to the first friend and
         starts processing from whatever friend is currently on screen.
@@ -301,11 +318,11 @@ class SendGiftFlow:
         self.sent = self.walked = 0
         self.list_checks_left = config.MAX_LIST_CHECKS_PER_RUN
         navigate = not resume
+        if self.sm:
+            self.adb.watch_touches()
         while True:
             try:
-                if navigate and self._go_to_first_friend() is False:
-                    break
-                self._walk_friends()
+                self._work_through_list(navigate)
                 break
             except AppNotInFrontError as exc:
                 self._wait_for_app(exc)

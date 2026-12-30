@@ -23,7 +23,7 @@ from src import phone_lock as phone_lock_module  # noqa: E402
 from src import evidence  # noqa: E402
 from src import popup_guard  # noqa: E402
 from src import app_focus  # noqa: E402
-from src.adb_client import AdbClient, AdbError, AppNotInFrontError, ScreenSize  # noqa: E402
+from src.adb_client import AdbClient, AdbError, AppNotInFrontError, PhoneTouchedError, ScreenSize  # noqa: E402
 from src.app_focus import AppWaiter  # noqa: E402
 from src.navigator import Navigator  # noqa: E402
 from src.phone_lock import PhoneBusyError, phone_lock  # noqa: E402
@@ -397,6 +397,13 @@ class MapBehindCardTests(unittest.TestCase):
     def test_weekly_challenge_card_is_not_the_overworld(self):
         self.assertEqual(self.read("weekly_challenge_1080x2340.png"), (None, True, None))
 
+    def test_the_weekly_challenge_invitation_is_declined(self):
+        screen, _, button = self.read("weekly_challenge_invite_1080x2400.png")
+        self.assertIsNone(screen)
+        x, y = button.center  # MAYBE LATER, well below CHOOSE GROUP (1620-1763)
+        self.assertAlmostEqual(x, 540, delta=10)
+        self.assertAlmostEqual(y, 1838, delta=10)
+
     def test_eggs_ready_to_hatch(self):
         self.assertEqual(self.read("eggs_ready_1080x2340.png"), ("eggs_ready", False, None))
 
@@ -672,6 +679,87 @@ class RequiredAppTests(unittest.TestCase):
         adb.shell = lambda command, timeout=15: sent.append(command)
         adb.tap(1, 2)
         self.assertEqual(sent, ["input tap 1 2"])
+
+
+class WatchTouchesTests(unittest.TestCase):
+    """AdbClient.watch_touches: tells our own taps from anybody else's."""
+
+    def setUp(self):
+        self.now = 2482452069  # ms; beyond 32 bits signed, as on the S20 FE
+        self.touch = self.now - 60000
+        self.noted_late = False  # our tap shows up only after the answer
+        self.says = True
+        self.done = []
+        self.adb = AdbClient(serial="X")
+        self.adb._screen_size = ScreenSize(1080, 2400)
+        self.adb.required_app = app_focus.POGO_PACKAGE
+        self.adb.shell = self.shell
+
+    def shell(self, command, timeout=15):
+        self.now += 400
+        own = None
+        if "input " in command:
+            self.done.append(command.split("input ")[1].split(" &&")[0].split(";")[0])
+            own = self.now - 20
+            if not self.noted_late:
+                self.touch = own
+        out = ""
+        if "dumpsys power" in command and self.says:
+            out = (f"  lastUserActivityTime={self.touch} ({self.now - self.touch} ms ago)\n"
+                   f"  lastUserActivityTimeNoChangeLights=1 ({self.now - 1} ms ago)\n")
+        if own is not None:
+            self.touch = own
+        return out
+
+    def test_our_own_input_is_not_somebody_else(self):
+        for self.noted_late in (False, True):
+            self.adb.watch_touches()
+            self.adb.tap(1, 2)
+            self.adb.check_untouched()
+            self.adb.swipe(1, 2, 3, 4, 5)
+            self.adb.back()
+            self.adb.check_untouched()
+        self.assertEqual(self.done, ["tap 1 2", "swipe 1 2 3 4 5", "keyevent KEYCODE_BACK"] * 2)
+
+    def test_nothing_is_tapped_once_somebody_touched_the_screen(self):
+        for app in (app_focus.POGO_PACKAGE, None):
+            self.adb.required_app = app
+            self.adb.watch_touches()
+            self.adb.tap(1, 2)
+            self.now += 2000
+            self.touch = self.now
+            self.done.clear()
+            for act in (self.adb.check_untouched, self.adb.back, lambda: self.adb.tap(1, 2)):
+                with self.assertRaises(PhoneTouchedError):
+                    act()
+            self.assertEqual(self.done, [])
+            self.adb.watch_touches()  # forgiven
+            self.adb.tap(1, 2)
+            self.assertEqual(self.done, ["tap 1 2"])
+
+    def test_a_touch_right_after_ours_is_noticed(self):
+        self.adb.watch_touches()
+        self.adb.tap(1, 2)
+        self.touch = self.now + 50
+        with self.assertRaises(PhoneTouchedError):
+            self.adb.check_untouched()
+
+    def test_not_watching_by_default(self):
+        self.touch = self.now
+        self.adb.check_untouched()
+        self.adb.tap(1, 2)
+        self.assertEqual(self.done, ["tap 1 2"])
+
+    def test_a_phone_that_does_not_say_is_still_tapped(self):
+        self.says = False
+        self.adb.watch_touches()
+        self.adb.check_untouched()
+        self.adb.tap(1, 2)
+        self.says = True
+        self.adb.watch_touches()
+        self.says = False
+        self.adb.tap(1, 2)
+        self.assertEqual(self.done, ["tap 1 2"] * 2)
 
 
 class AppWaiterTests(unittest.TestCase):

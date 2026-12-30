@@ -24,6 +24,7 @@ Only Windows, and only the game in English, has been used.
 
 - **Sends gifts.** Sorts the friends list by who can receive one, sends to each, and stops when the list shows everyone already has a gift. It never opens gifts you've received.
 - **Watches the GO Plus.** Checks about once a minute, taps to reconnect it, and starts a gift run after each reconnect.
+- **Steps aside for you.** If you open another app or tap in the game during a gift run, the run pauses, then carries on once the phone has been left alone for a minute.
 - **Gets unstuck.** If the game sits on a leftover card or menu for three minutes with nobody touching the phone, it closes it and returns to the map.
 - **Picks up new phones.** Plug one in over USB and it's added, put on wireless ADB and watched.
 - **Checks new screen sizes.** Before using a phone with a new size, it walks from the map to a friend's card and back, checking every step. Nothing is sent or opened.

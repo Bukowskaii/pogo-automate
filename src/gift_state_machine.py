@@ -252,13 +252,19 @@ class GiftStateMachine:
 
     def ensure_awake_and_unlocked(self, max_attempts=3):
         """_wake_and_unlock with the in-front check off: a locked or
-        sleeping phone shows the lock screen, not the game."""
+        sleeping phone shows the lock screen, not the game. The touch
+        check is off too, since waking up counts as a touch."""
         required = getattr(self.adb, "required_app", None)
-        self.adb.required_app = None
+        mark = getattr(self.adb, "touch_mark", None)
+        self.adb.required_app = self.adb.touch_mark = None
+        self._woke_phone = False
         try:
             return self._wake_and_unlock(max_attempts)
         finally:
             self.adb.required_app = required
+            self.adb.touch_mark = mark
+            if self._woke_phone and mark is not None:
+                self.adb.watch_touches()
 
     def _wake_and_unlock(self, max_attempts):
         """Wakes the screen if it's off (near-black capture) and
@@ -288,6 +294,7 @@ class GiftStateMachine:
                         f"ensure_awake_and_unlocked: screen still off after {wakes} wake attempts"
                     )
                 wakes += 1
+                self._woke_phone = True
                 self.adb.shell("input keyevent KEYCODE_WAKEUP")
                 time.sleep(0.5)
                 continue
@@ -297,6 +304,7 @@ class GiftStateMachine:
                         f"ensure_awake_and_unlocked: still on the lock screen after {wakes} unlock attempts"
                     )
                 wakes += 1
+                self._woke_phone = True
                 self.adb.swipe(539, 1800, 539, 800, 300)
                 time.sleep(1.0)
                 continue
@@ -418,13 +426,13 @@ class GiftStateMachine:
 
     def _close_unknown_card(self):
         """Closes a pop-up card no anchor knows (friendship level-ups,
-        the Weekly Challenge, ...), by the popup guard's rules: its X, or
-        Back if it has none and the dimmed map is behind it. Never any
-        other button. False if it's neither."""
+        the Weekly Challenge, ...), by the popup guard's rules: its X or
+        MAYBE LATER, or Back if it has neither and the dimmed map is
+        behind it. Never any other button. False if it's neither."""
         img = self.nav.capture()
         button = find_close_button(img)
         if button is not None:
-            self.log(f"  closing an unknown card: X @ {button.center} (score={button.score:.3f})")
+            self.log(f"  closing an unknown card: tap @ {button.center} (score={button.score:.3f})")
             self.adb.tap(*button.center)
             return True
         if self.nav.map_is_dimmed(img):
