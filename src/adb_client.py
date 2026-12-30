@@ -111,6 +111,16 @@ class AppNotInFrontError(RuntimeError):
     the link is fine, the phone is just showing something else."""
 
 
+class PhoneTouchedError(AppNotInFrontError):
+    """Somebody else is using the game. Waited out like another app in
+    front -- see AdbClient.watch_touches."""
+
+
+# Succeeds even if the phone doesn't say, so that can't fail an input
+# this is sent along with.
+_LAST_TOUCH = "dumpsys power | grep lastUserActivityTime= || true"
+
+
 class AdbClient:
     # Package that must have focus for tap/swipe/back to be sent and for
     # Navigator.capture() to accept a frame; None means anything goes.
@@ -120,6 +130,9 @@ class AdbClient:
     # lasts counts as lost.
     FOCUS_ATTEMPTS = 4
     FOCUS_RETRY_S = 0.5
+    # Touches up to this moment (the phone's own clock, ms) are ours or
+    # forgiven; None means nobody is watching. See watch_touches.
+    touch_mark = None
 
     def __init__(self, adb_path="adb", serial=None, log=print):
         self.adb_path = adb_path
@@ -587,12 +600,35 @@ class AdbClient:
         won't say. Counts taps/swipes injected over adb as well as real
         fingers -- see src.popup_guard, which relies on that."""
         try:
-            out = self.shell("dumpsys power | grep lastUserActivityTime=")
+            last = self._parse_last_touch(self.shell(_LAST_TOUCH))
         except (AdbError, subprocess.SubprocessError):
             return None
+        return (last[1] - last[0]) / 1000 if last else None
+
+    @staticmethod
+    def _parse_last_touch(out):
+        """(time of the last touch, time now) on the phone's clock in ms,
+        or None if `out` doesn't say."""
         # One line per display group; the most recent touch wins.
-        ages = re.findall(r"^\s*lastUserActivityTime=\d+ \((\d+) ms ago\)", out, re.MULTILINE)
-        return min(map(int, ages)) / 1000 if ages else None
+        times = [(int(when), int(when) + int(ago)) for when, ago in re.findall(
+            r"^\s*lastUserActivityTime=(\d+) \((\d+) ms ago\)", out, re.MULTILINE)]
+        return max(times) if times else None
+
+    def watch_touches(self):
+        """From now on, a touch that isn't this client's own makes the next
+        input or check_untouched() raise PhoneTouchedError. Calling it
+        again forgives the touches so far."""
+        last = self._parse_last_touch(self.shell(_LAST_TOUCH))
+        self.touch_mark = last[1] if last else None
+
+    def check_untouched(self):
+        """Raises PhoneTouchedError if somebody else touched the screen
+        since watch_touches. Another tool's taps over adb count too."""
+        if self.touch_mark is None:
+            return
+        last = self._parse_last_touch(self.shell(_LAST_TOUCH))
+        if last and last[0] > self.touch_mark:
+            raise PhoneTouchedError(f"somebody touched the screen {(last[1] - last[0]) / 1000:.0f}s ago")
 
     def focused_window(self):
         """Android's description of the focused window (contains the app's
@@ -620,14 +656,25 @@ class AdbClient:
         """Sends an input command. With required_app set, the phone itself
         checks the focus right before acting, so an app that opened since
         the last look (adb round-trips take a while) doesn't get the tap."""
-        if not self.required_app:
-            self.shell(f"input {command}")
+        if self.touch_mark is None:
+            self._send_input(command)
             return
+        self.check_untouched()
+        last = self._parse_last_touch(self._send_input(command, then=f" && {{ {_LAST_TOUCH}; }}"))
+        if last:
+            # The time it was read, not last[0]: Android may note our touch
+            # a moment late, but always with the time it happened.
+            self.touch_mark = last[1]
+
+    def _send_input(self, command, then=""):
+        if not self.required_app:
+            return self.shell(f"input {command}{then}")
         guarded = (f"if dumpsys window | grep mCurrentFocus= | grep -qF {self.required_app}; "
-                   f"then input {command}; else echo NOT_IN_FRONT; fi")
+                   f"then input {command}{then}; else echo NOT_IN_FRONT; fi")
         for _ in range(self.FOCUS_ATTEMPTS):
-            if "NOT_IN_FRONT" not in self.shell(guarded):
-                return
+            out = self.shell(guarded)
+            if "NOT_IN_FRONT" not in out:
+                return out
             self.check_in_front()  # raises, unless it was only a passing null
         raise AppNotInFrontError(f"{self.required_app} keeps losing focus")
 

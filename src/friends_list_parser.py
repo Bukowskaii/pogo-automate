@@ -458,7 +458,10 @@ def action_strip_bounds(screenshot):
     lo, hi = ACTION_STRIP_TEAL_HSV
     teal = cv2.inRange(hsv, lo, hi) > 0
     max_y = screenshot.shape[0] // 2
-    for y1, y2 in row_bounds(screenshot):
+    # The strip only has a divider above it when the Friend Requests banner
+    # is showing. Without one it runs from the header to the first divider.
+    edges = [MIN_DIVIDER_Y] + find_dividers(screenshot)
+    for y1, y2 in zip(edges[:-1], edges[1:]):
         if y1 >= max_y:
             break
         if all(teal[y1:y2, a:b].sum() >= ACTION_STRIP_MIN_TEAL_PX for a, b in ACTION_STRIP_COLUMNS):
