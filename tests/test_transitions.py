@@ -91,6 +91,12 @@ class FakeAdb:
         self.shell_calls.append(cmd)
         return ""
 
+    def watch_touches(self):
+        pass
+
+    def check_untouched(self):
+        pass
+
 
 def make_sm(nav, verify_timeout=1.0):
     """Builds a GiftStateMachine around fakes, bypassing __init__ (which
@@ -1161,6 +1167,92 @@ class FlowRetryTests(unittest.TestCase):
         self.assertEqual(flow.recoveries_used, 0)
         self.assertEqual(self.shots, [])
 
+    def _touched_run(self, **steps):
+        """Runs a flow where somebody touches the phone once, at the first
+        step that looks for it. Returns (flow, recorded history, waits)."""
+        from src.adb_client import PhoneTouchedError
+        flow = self._flow()
+        flow._delay = lambda: None
+        flow.max_friends = 1
+        flow.track_history = True
+        touched, recorded, waits = [True], [], []
+
+        def check():
+            if touched:
+                raise PhoneTouchedError("somebody touched the screen")
+
+        class Waiter:
+            def wait(self, exc):
+                waits.append(type(exc).__name__)
+                touched.clear()
+                return 5
+        flow.adb.check_untouched = check
+        flow.app_waiter = Waiter()
+        flow._record_history = lambda name, sent, status: recorded.append(sent)
+        flow._go_to_first_friend = steps.pop("top", lambda: True)
+        flow.sm.had_gift_preview = False
+        for name in ("skip_preview", "pick_first_gift", "confirm_send", "ensure_overworld"):
+            setattr(flow.sm, name, lambda: None)
+        flow.sm.verify_send_succeeded = lambda: True
+        for name, fn in steps.items():
+            setattr(flow.sm, name, fn)
+        flow.sm.profile = PROFILE
+        with mock.patch("flows.gifts.name_ocr.read_friend_name", return_value="A"), \
+                mock.patch("flows.gifts.friend_detail_icons.read_status", return_value={}), \
+                mock.patch("flows.gifts.color_probe.align_card", side_effect=lambda img: img):
+            flow.run()
+        return flow, recorded, waits
+
+    def test_a_tap_by_somebody_else_is_waited_out_not_a_failure(self):
+        """Seen live 2026-12-29: a person closed the friend card, so
+        send_gift found itself on the map and the run died."""
+        results = iter([TransitionError("After 'send_gift', landed on 'overworld'"), "gift_picker"])
+
+        def send_gift():
+            result = next(results)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        flow, recorded, waits = self._touched_run(send_gift=send_gift)
+        self.assertEqual((recorded, waits, flow.sent), ([True], ["PhoneTouchedError"], 1))
+        self.assertEqual((flow.recoveries_used, self.shots), (0, []))
+        self.assertTrue(flow.recheck_account)
+
+    def test_a_disabled_send_gift_is_not_believed_after_a_touch(self):
+        results = iter(["friend_detail", "gift_picker"])
+        flow, recorded, waits = self._touched_run(send_gift=lambda: next(results))
+        self.assertEqual((recorded, waits, flow.sent), ([True], ["PhoneTouchedError"], 1))
+
+    def test_a_list_closed_by_somebody_else_is_waited_out(self):
+        """The same day's retry: the list was closing under a finger, which
+        looked like something covering it."""
+        results = iter([TransitionError("an overlay is up on friends_list"), True])
+
+        def top():
+            result = next(results)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        flow, recorded, waits = self._touched_run(top=top, send_gift=lambda: "gift_picker")
+        self.assertEqual((recorded, waits, flow.sent), ([True], ["PhoneTouchedError"], 1))
+
+    def test_waking_the_phone_is_not_somebody_elses_touch(self):
+        sm = make_sm(FakeNav("friend_detail"))
+        sm.adb.touch_mark = 5
+        calls = []
+
+        def wake(max_attempts):
+            calls.append(sm.adb.touch_mark)  # not watching meanwhile
+            sm._woke_phone = woke
+            return True
+        sm._wake_and_unlock = wake
+        sm.adb.watch_touches = lambda: calls.append("again")
+        for woke, expected in ((False, [None]), (True, [None, "again"])):
+            calls.clear()
+            sm.ensure_awake_and_unlocked()
+            self.assertEqual(calls, expected)
+            self.assertEqual(sm.adb.touch_mark, 5)
+
     def test_stops_when_it_cannot_get_back_to_a_friend(self):
         """Retrying from an unknown screen would be guessing."""
         flow = self._flow()
@@ -1292,6 +1384,9 @@ class NobodyLeftTests(unittest.TestCase):
         for y in (1180, 1525):
             img[y + 160:y + 230, 185:260] = img[835 + 160:835 + 230, 185:260]
         self.assertTrue(sm.everyone_has_a_gift())
+        # The same without the Friend Requests banner above the strip.
+        bare = np.vstack([img[:250], img[466:], np.full_like(img[:216], 255)])
+        self.assertTrue(make_sm(FakeNav("friends_list", frame=bare)).everyone_has_a_gift())
         # Scrolled, or with a trade request pinned on top: can't tell.
         for name in ("normal", "trade_request_row"):
             img = cv2.imread(str(FIXTURES / f"friends_list_1080x2340_{name}.png"))
