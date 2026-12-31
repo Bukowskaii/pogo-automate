@@ -6,18 +6,20 @@ Examples:
     python run.py gifts --max-friends 10 --dry-run
     python run.py gifts --max-friends 10
     python run.py gifts    # unbounded: runs until out of gifts
+    python run.py items    # what tools/items.py's limits would throw away
 """
 
 import argparse
 import sys
 from datetime import datetime
 
-from src import config, coordinates, devices, gift_history
+from src import config, coordinates, devices, gift_history, item_limits
 from src.accounts import AccountNotConfirmed
-from src.adb_client import AdbClient, AdbError, is_network_transport
+from src.adb_client import AdbClient, AdbError, AppNotInFrontError, is_network_transport
 from src.phone_lock import phone_lock
 from src.run_logger import logged_failures, make_run_logger
 from flows.gifts import SendGiftFlow
+from flows.items import ItemCleanup, ItemPreview
 
 
 def cmd_devices(args, adb):
@@ -98,6 +100,38 @@ def cmd_gifts(args, adb):
         sys.exit(3)
 
 
+def cmd_items(args, adb):
+    only = []
+    for text in args.only or []:
+        name, _ = item_limits.known_name(text)
+        if name is None:
+            sys.exit(f"'{text}' isn't one of: {', '.join(item_limits.KNOWN_ITEMS)}")
+        only.append(name)
+    if only and not args.throw_away:
+        sys.exit("--only goes with --throw-away.")
+    log = make_run_logger(prefix="items")
+    adb.log = log
+    adb.require_device()
+    log(f"Device {adb.serial} via {adb.transport}")
+    if problem := devices.not_ready(adb):
+        sys.exit(problem)
+    job = (ItemCleanup(adb, account=args.account, log=log, only=only or None) if args.throw_away
+           else ItemPreview(adb, account=args.account, log=log))
+    stopped = None
+    with logged_failures(log):
+        with phone_lock(adb.serial, "an item cleanup" if args.throw_away else "an item bag check", log=log):
+            try:
+                job.run()
+            except (AccountNotConfirmed, AppNotInFrontError) as e:
+                stopped = e
+            except Exception:
+                job.save_failure_shot()
+                raise
+    if stopped:
+        log(f"Stopped: {stopped}.")
+        sys.exit(3)
+
+
 def cmd_gift_report(args, adb):
     stats = gift_history.summarize()
     if not stats:
@@ -135,6 +169,14 @@ def build_parser():
                         help="Account name to record in gift_history.csv/the Sheet, skipping the OCR read "
                              "off the overworld screen (faster, and exact -- OCR is best-effort)")
 
+    items = sub.add_parser("items", help="Show what is in the item bag and what the limits set with "
+                                         "tools/items.py would throw away; with --throw-away, do it")
+    items.add_argument("--throw-away", action="store_true",
+                       help="Really throw away what is over the limits. This can't be undone")
+    items.add_argument("--only", action="append", metavar="ITEM",
+                       help="With --throw-away: only this item (can be given more than once)")
+    items.add_argument("--account", default=None, help="Account name, instead of reading it off the map")
+
     report = sub.add_parser("gift-report", help="Show per-friend gift history (who never receives vs who receives most)")
     report.add_argument("--sort", choices=["skipped", "most"], default="skipped",
                          help="'skipped' (default) surfaces friends most often skipped first -- removal candidates. "
@@ -153,6 +195,7 @@ def main():
         "points": cmd_points,
         "tap": cmd_tap,
         "gifts": cmd_gifts,
+        "items": cmd_items,
         "gift-report": cmd_gift_report,
     }
     handlers[args.command](args, adb)

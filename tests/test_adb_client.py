@@ -198,6 +198,15 @@ class ReconnectTests(ClientTestBase):
         with self.assertRaises(AdbConnectionError):
             adb.tap(1, 1)
 
+    def test_an_input_that_must_not_go_out_late_is_not_sent_again(self):
+        adb = AdbClient(serial="X", log=lambda m: None)
+        adb.resend = False
+        with mock.patch.object(adb, "_adb", side_effect=AdbConnectionError("device offline")) as sent, \
+                mock.patch.object(adb, "_wait_for_reconnect") as reconnect, self.assertRaises(AdbConnectionError):
+            adb._run(["shell", "input tap 1 1"])
+        self.assertEqual(sent.call_count, 1)
+        reconnect.assert_not_called()
+
     def test_command_failure_on_live_device_is_not_treated_as_disconnect(self):
         fake = FakeAdbExe({"PHONE1": ("PHONE1", "device")})
         adb = self.client(fake, "PHONE1")
