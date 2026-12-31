@@ -30,6 +30,7 @@ Only Windows, and only the game in English, has been used.
 - **Checks new screen sizes.** Before using a phone with a new size, it walks from the map to a friend's card and back, checking every step. Nothing is sent or opened.
 - **Knows which account it's on.** Reads the trainer name off the map, so accounts can move between phones. For a new name it asks you first; nothing is sent or saved until you confirm.
 - **Scans your friends list.** Records hearts, lucky friends and waiting gifts over time. It only scrolls and never opens a friend.
+- **Cleans out your item bag.** You say how many of an item to keep, from potions to TMs and evolution items, and it throws away the rest. Items without a number are never touched. It shows you a preview unless you ask for the real thing, and checks the item and amount on screen before each YES. **Thrown-away items can't be recovered.**
 
 ## Setup
 
@@ -72,6 +73,11 @@ To change things, run these with `.venv\Scripts\python.exe`:
 | `-m tools.devices calibrate SERIAL` | Checks a phone's screen again, for example after a game update |
 | `-m tools.devices account NAME --gifts off` | Turns automatic gift runs off for an account |
 | `run.py gift-report` | Shows the friends skipped most often, per account (`--sort most`: who gets the most gifts) |
+| `-m tools.items keep "Great Ball" 0` | Sets how many of an item to keep (`--account NAME`: only for that account) |
+| `-m tools.items never "Fast TM" --account NAME` | Never touches an item on that account, even if there's a number for every account |
+| `-m tools.items` | Lists those numbers |
+| `run.py --serial SERIAL items` | Reads the item bag and shows what's over. Nothing is thrown away |
+| `run.py --serial SERIAL items --throw-away` | Really throws it away (`--only "Great Ball"`: just that item) |
 
 ## Your data
 
@@ -102,6 +108,7 @@ No phone is needed. A few tests compare against your own saved scans and skip wi
 | `tools/watchdog.py` | Runs one watchdog per phone and adds new ones |
 | `tools/goplus_watchdog.py` | The watchdog for one phone |
 | `flows/gifts.py` | Decides who to send to and when to stop |
+| `flows/items.py` | Reads the item bag and throws away what's over your numbers |
 | `src/gift_state_machine.py` | Moves between screens and checks where each tap landed |
 | `src/popup_guard.py` | Decides when it's safe to close something |
 | `src/autocalibrate.py` | Checks a new screen size before it's used |

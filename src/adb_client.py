@@ -126,6 +126,9 @@ class AdbClient:
     # Navigator.capture() to accept a frame; None means anything goes.
     # Set by whatever drives the game (GiftStateMachine, the watchdog).
     required_app = None
+    # False for an input that must not go out later than meant: a lost link
+    # then raises instead of waiting for the phone and sending it again.
+    resend = True
     # Focus is briefly null while windows change over; only a null that
     # lasts counts as lost.
     FOCUS_ATTEMPTS = 4
@@ -185,6 +188,8 @@ class AdbClient:
         try:
             return self._adb(args, timeout=timeout, binary=binary)
         except AdbConnectionError as exc:
+            if not self.resend:
+                raise
             self.log(f"adb link to {self.serial} lost ({exc}) -- reconnecting...")
             self.transport = None
             if not self._wait_for_reconnect(RECONNECT_WINDOW_S):
