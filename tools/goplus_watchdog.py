@@ -17,6 +17,9 @@ about an hour, so that's when a run is least likely to miss a disconnect.
 If that run fails, the popup guard clears up after it on a shorter fuse
 and the run is tried once more.
 
+After a gift run that worked it also cleans out the item bag, for accounts
+where that's switched on and due (src.cleanup_schedule).
+
 It stays off the phone entirely while another tool here is driving it
 (src.phone_lock), and while any other app is in front or the phone is
 locked it just waits for Pokemon GO to be back.
@@ -40,6 +43,7 @@ import argparse
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 sys.path.insert(0, ".")
 from src.adb_client import AdbClient, AdbError, AppNotInFrontError
@@ -50,7 +54,7 @@ from src.navigator import Navigator
 from src.phone_lock import PhoneBusyError, phone_lock
 from src.popup_guard import AMBIGUOUS, PopupGuard, read_screen
 from src.run_logger import make_run_logger
-from src import account_ocr, accounts, config, coordinates, devices, goplus_probe, questions
+from src import account_ocr, accounts, cleanup_schedule, config, coordinates, devices, goplus_probe, questions
 from src.wireless import WirelessSetupError, ensure_wireless
 
 # After a failed re-enable (e.g. the phone's on a different network),
@@ -71,6 +75,15 @@ GIFT_RUN_TIMEOUT_S = 7200
 # connected within RETRY_WINDOW_S and untouched for RETRY_IDLE_S.
 RETRY_WINDOW_S = 1800
 RETRY_IDLE_S = 30
+# An item cleanup starts within this long after a gift run that worked, once
+# the phone has been left alone for CLEANUP_IDLE_S. Otherwise it waits for
+# the next gift run.
+CLEANUP_WINDOW_S = 1800
+CLEANUP_IDLE_S = 45
+# The longest one so far took 13 min.
+CLEANUP_TIMEOUT_S = 3600
+# run.py's exit code when it was interrupted, rather than failing.
+INTERRUPTED = 3
 # Check interval while cleaning up after a failed run.
 QUICK_INTERVAL_S = 15
 # Reconnect taps in a row without a connection before saving what the phone
@@ -280,6 +293,86 @@ class GiftRunner:
         return ok
 
 
+class CleanupRunner:
+    """Starts the item cleanups that are due, after a gift run."""
+
+    def __init__(self, adb, log, clock=time.monotonic, run=subprocess.run):
+        self.adb = adb
+        self.log = log
+        self.clock = clock
+        self.run = run
+        self.gifts_done_at = None
+
+    def gifts_done(self):
+        self.gifts_done_at = self.clock()
+
+    def due(self, screen, account):
+        """Feed every check's result in; True when a cleanup should start
+        now. `account` is the one surely on the phone, or None."""
+        if self.gifts_done_at is None:
+            return False
+        if self.clock() - self.gifts_done_at > CLEANUP_WINDOW_S:
+            self.gifts_done_at = None
+            return False
+        if screen != "overworld" or account is None:
+            return False
+        try:
+            if not cleanup_schedule.due(account):
+                return False
+        except (OSError, ValueError, TypeError, OverflowError) as e:  # in use, or edited by hand
+            self.log(f"  couldn't read when the item bag is due ({e}) -- leaving it until the next gift run")
+            self.gifts_done_at = None
+            return False
+        idle = self.adb.seconds_since_touch()
+        return idle is not None and idle >= CLEANUP_IDLE_S
+
+    def start(self, account):
+        """Runs `run.py items --throw-away` to completion, like GiftRunner.
+        False if it failed. It's marked as stopped beforehand, which run.py
+        clears when it finishes: whatever else happens, even to this
+        watchdog, it isn't tried again until somebody has looked."""
+        self.gifts_done_at = None
+        started = f"{datetime.now():%Y-%m-%d %H:%M}"
+        cmd = [sys.executable, str(config.ROOT_DIR / "run.py"), "--serial", self.adb.serial,
+               "--adb-path", self.adb.adb_path, "items", "--throw-away", "--unattended", "--account", account]
+        try:
+            cleanup_schedule.stop(account, f"the one started {started} didn't say how it ended")
+        except OSError as e:
+            self.log(f"  couldn't note that an item cleanup is starting ({e}) -- not starting it")
+            return True
+        self.log(f"  cleaning out the item bag of {account} (it has its own log)")
+        try:
+            code = self.run(cmd, cwd=config.ROOT_DIR, timeout=CLEANUP_TIMEOUT_S).returncode
+        except OSError as e:
+            self.log(f"  item cleanup could not start ({e})")
+            return self._carry_on(account)
+        except subprocess.TimeoutExpired:
+            problem = f"still going after {CLEANUP_TIMEOUT_S // 60} min"
+        else:
+            if code == 0:
+                self.log("  item cleanup finished")
+                return True
+            if code == INTERRUPTED:
+                self.log("  item cleanup interrupted -- trying again after a later gift run")
+                return self._carry_on(account)
+            problem = f"exit code {code}"
+        self._note(account, f"the one started {started} failed ({problem}), see its log")
+        self.log(f"  item cleanup FAILED ({problem}) -- see its log. No more automatic ones for {account} "
+                 "until it's switched on again with tools.items, or one by hand works")
+        return False
+
+    def _carry_on(self, account):
+        self._note(account, None)
+        return True
+
+    def _note(self, account, why):
+        try:
+            cleanup_schedule.stop(account, why)
+        except OSError as e:
+            self.log(f"  couldn't note how the item cleanup ended ({e}) -- no more automatic ones until it's "
+                     "switched on again with tools.items")
+
+
 class WirelessKeeper:
     """Calls ensure_wireless at most once per check, backing off after a
     failure, and logs only on change so a healthy link stays quiet."""
@@ -400,6 +493,7 @@ def watch(args, adb, log):
 
     guard = None if args.no_popup_guard else PopupGuard(adb, nav, log)
     gifts = GiftRunner(adb, args.account, log) if args.gifts_on_reconnect or args.auto_account else None
+    cleanup = CleanupRunner(adb, log)
     tracker = account_tracker(adb, log) if args.auto_account else None
     reconnects = ReconnectMonitor(adb, nav, log)
     busy = away = False
@@ -446,8 +540,14 @@ def watch(args, adb, log):
                         gifts.hold(why_not)
                     else:
                         ok = gifts.start()
-                        if guard and not ok:
+                        if ok:
+                            cleanup.gifts_done()
+                        elif guard:
                             guard.expect_stall()
+                elif goplus != "tapped":  # the account wasn't read then
+                    account = tracker.confirmed()[0] if tracker else args.account
+                    if cleanup.due(screen, account) and not cleanup.start(account) and guard:
+                        guard.expect_stall()
         except AdbError as e:
             log(f"device error during check ({e}) -- waiting for reconnect")
             wait_for_device(adb, log)

@@ -21,6 +21,7 @@ from datetime import datetime
 import cv2
 
 from src import account_ocr, accounts, config, discard_window, item_bag, item_limits, questions
+from src.adb_client import AppNotInFrontError
 from src.gift_state_machine import GiftStateMachine, TransitionError
 from src.popup_guard import find_close_button
 from src.template_matcher import find
@@ -248,9 +249,12 @@ class ItemPreview:
                 self.sm.nav.capture, log=self.log,
                 ask=lambda text, img: questions.ask_now(self.adb.serial, text, account_ocr.name_picture(img)))
         else:
-            accounts.check_still_on(self.account, self.sm.nav.capture, log=self.log)
+            self._check_account()
         self.log(f"  account: {self.account}")
         return self.open_bag()
+
+    def _check_account(self):
+        accounts.check_still_on(self.account, self.sm.nav.capture, log=self.log)
 
     def run(self):
         was_list = self._start()
@@ -277,14 +281,23 @@ def hold_ms(steps):
 
 
 class ItemCleanup(ItemPreview):
-    """only: names of items to clean up, or None for all with a limit."""
+    """only: names of items to clean up, or None for all with a limit.
+    unattended: nobody is watching, so be stricter about the account."""
 
-    def __init__(self, adb, account=None, log=print, only=None):
+    def __init__(self, adb, account=None, log=print, only=None, unattended=False):
         super().__init__(adb, account=account, log=log)
+        self.unattended = unattended
+        self.unchecked = None  # thrown away, but what's left hasn't been looked at
         self.only = only and {item_bag.key(name) for name in only}
         self.thrown_away = {}  # {name: how many}
         self.skipped = {}  # {name: why}
         self.unread = {}  # {key: name} of items whose count hasn't been read yet
+
+    def _check_account(self):
+        if self.unattended:
+            accounts.check_exactly(self.account, self.sm.nav.capture)
+        else:
+            super()._check_account()
 
     def run(self):
         was_list = self._start()
@@ -445,8 +458,12 @@ class ItemCleanup(ItemPreview):
         if self.adb.seconds_since_touch() is None:
             raise BagError("the phone stopped saying when it was last touched")
         self.adb.resend = False
+        self.unchecked = item.name
         try:
             self.adb.tap(*last.yes)
+        except AppNotInFrontError:
+            self.unchecked = None  # raised instead of tapping
+            raise
         finally:
             self.adb.resend = True
         self._wait_closed()
@@ -476,6 +493,8 @@ class ItemCleanup(ItemPreview):
         self.log(f"  {item.name}: {'?' if left is None else left} left")
         if left is not None and abs(left - keep) > DRIFT:
             raise BagError(f"{item.name}: expected about {keep} left after throwing away {amount}, but the bag says {left}")
+        if left is not None:
+            self.unchecked = None
 
     def report_cleanup(self):
         self.log(f"Threw away {sum(self.thrown_away.values())} items: "

@@ -13,10 +13,11 @@ import argparse
 import sys
 from datetime import datetime
 
-from src import config, coordinates, devices, gift_history, item_limits
+from src import cleanup_schedule, config, coordinates, devices, gift_history, item_limits
 from src.accounts import AccountNotConfirmed
-from src.adb_client import AdbClient, AdbError, AppNotInFrontError, is_network_transport
-from src.phone_lock import phone_lock
+from src.adb_client import (AdbClient, AdbConnectionError, AdbError, AdbTimeoutError, AppNotInFrontError,
+                            is_network_transport)
+from src.phone_lock import PhoneBusyError, phone_lock
 from src.run_logger import logged_failures, make_run_logger
 from flows.gifts import SendGiftFlow
 from flows.items import ItemCleanup, ItemPreview
@@ -109,24 +110,41 @@ def cmd_items(args, adb):
         only.append(name)
     if only and not args.throw_away:
         sys.exit("--only goes with --throw-away.")
+    if args.unattended and not args.account:
+        sys.exit("--unattended needs --account NAME.")
     log = make_run_logger(prefix="items")
     adb.log = log
-    adb.require_device()
+    try:
+        adb.require_device()
+    except AdbError as e:
+        log(f"Stopped: {e}.")
+        sys.exit(3)
     log(f"Device {adb.serial} via {adb.transport}")
     if problem := devices.not_ready(adb):
         sys.exit(problem)
-    job = (ItemCleanup(adb, account=args.account, log=log, only=only or None) if args.throw_away
+    job = (ItemCleanup(adb, account=args.account, log=log, only=only or None, unattended=args.unattended)
+           if args.throw_away
            else ItemPreview(adb, account=args.account, log=log))
     stopped = None
     with logged_failures(log):
-        with phone_lock(adb.serial, "an item cleanup" if args.throw_away else "an item bag check", log=log):
-            try:
-                job.run()
-            except (AccountNotConfirmed, AppNotInFrontError) as e:
-                stopped = e
-            except Exception:
-                job.save_failure_shot()
-                raise
+        try:
+            with phone_lock(adb.serial, "an item cleanup" if args.throw_away else "an item bag check", log=log):
+                try:
+                    job.run()
+                # Nothing wrong with the cleanup itself: somebody stepped
+                # in, or the link dropped. The watchdog tries those again.
+                except (AccountNotConfirmed, AppNotInFrontError, AdbConnectionError, AdbTimeoutError) as e:
+                    if args.throw_away and job.unchecked:
+                        log(f"Interrupted before it could check what is left of {job.unchecked}")
+                        raise
+                    stopped = e
+                except Exception:
+                    job.save_failure_shot()
+                    raise
+            if args.throw_away and not only and not stopped:
+                cleanup_schedule.finished(job.account)
+        except PhoneBusyError as e:
+            stopped = e
     if stopped:
         log(f"Stopped: {stopped}.")
         sys.exit(3)
@@ -176,6 +194,8 @@ def build_parser():
     items.add_argument("--only", action="append", metavar="ITEM",
                        help="With --throw-away: only this item (can be given more than once)")
     items.add_argument("--account", default=None, help="Account name, instead of reading it off the map")
+    items.add_argument("--unattended", action="store_true",
+                       help="For the watchdog: the name on the map has to read exactly as --account")
 
     report = sub.add_parser("gift-report", help="Show per-friend gift history (who never receives vs who receives most)")
     report.add_argument("--sort", choices=["skipped", "most"], default="skipped",
