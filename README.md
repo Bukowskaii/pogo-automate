@@ -31,6 +31,7 @@ Only Windows, and only the game in English, has been used.
 - **Knows which account it's on.** Reads the trainer name off the map, so accounts can move between phones. For a new name it asks you first; nothing is sent or saved until you confirm.
 - **Scans your friends list.** Records hearts, lucky friends and waiting gifts over time. It only scrolls and never opens a friend.
 - **Cleans out your item bag.** You say how many of an item to keep, from potions to TMs and evolution items, and it throws away the rest. Items without a number are never touched. It shows you a preview unless you ask for the real thing, and checks the item and amount on screen before each YES. The watchdog can do it every few days, if you switch that on. **Thrown-away items can't be recovered.**
+- **Writes down your Pokédex.** It scrolls through the normal, shiny, lucky, XXL, XXS, shadow, purified or 100% Pokédex and saves which Pokémon are caught to a CSV file per type. Each one is compared with the counts the game shows, and isn't saved if they differ. It only looks. Mega, G-Max and costumes aren't covered. The results can go to a Google Sheet too.
 
 ## Setup
 
@@ -79,12 +80,16 @@ To change things, run these with `.venv\Scripts\python.exe`:
 | `run.py --serial SERIAL items` | Reads the item bag and shows what's over. Nothing is thrown away |
 | `run.py --serial SERIAL items --throw-away` | Really throws it away (`--only "Great Ball"`: just that item) |
 | `-m tools.items auto 3 --account NAME` | Lets the watchdog throw it away for that account, at most every 3 days, right after a gift run (`auto off`: never). It's off until you do this. If one fails, there are no more until you switch it on again or a cleanup by hand works |
+| `run.py --serial SERIAL pokedex --type shiny` | Saves which Pokémon are caught to `data/pokedex` (without `--type`: normal, shiny and lucky). About 8 minutes per type |
+| `-m tools.pokedex_sheet --account NAME` | Copies that account's saved Pokédex to your Google Sheet, one tab per type (see below) |
 
 ## Your data
 
 **Everything stays on your PC unless you set up Google Sheets.** History is in `data/`, logs in `logs/` and screenshots in `screenshots/`; all three are ignored by git. They include your friends' trainer names and pictures of your map, so look before you share them.
 
 To copy history to a Google Sheet, follow the notes at the top of `tools/sheets_webhook.gs` and put the address in `.env` (see `.env.example`). Treat that address like a password.
+
+The same script keeps one tab per Pokédex type (`Pokedex Normal`, `Pokedex Shiny`, `Pokedex Lucky`, ...) up to date when you run `-m tools.pokedex_sheet`. Your other tabs can read from them, for example `=XLOOKUP(25, 'Pokedex Shiny'!A:A, 'Pokedex Shiny'!D:D)` for Pikachu. It never writes to a tab of yours, and one sheet holds one account: for another account, use a copy of the sheet.
 
 Wireless ADB listens on port 5555 of the phone. A new PC still has to be approved on the phone, but only use it on a network you trust.
 
@@ -110,6 +115,7 @@ No phone is needed. A few tests compare against your own saved scans and skip wi
 | `tools/goplus_watchdog.py` | The watchdog for one phone |
 | `flows/gifts.py` | Decides who to send to and when to stop |
 | `flows/items.py` | Reads the item bag and throws away what's over your numbers |
+| `flows/pokedex.py` | Scrolls through the Pokédex and saves what's caught |
 | `src/gift_state_machine.py` | Moves between screens and checks where each tap landed |
 | `src/cleanup_schedule.py` | Remembers when each account's bag is due |
 | `src/popup_guard.py` | Decides when it's safe to close something |

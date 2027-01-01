@@ -7,13 +7,14 @@ Examples:
     python run.py gifts --max-friends 10
     python run.py gifts    # unbounded: runs until out of gifts
     python run.py items    # what tools/items.py's limits would throw away
+    python run.py pokedex --type shiny
 """
 
 import argparse
 import sys
 from datetime import datetime
 
-from src import cleanup_schedule, config, coordinates, devices, gift_history, item_limits
+from src import cleanup_schedule, config, coordinates, devices, gift_history, item_limits, pokedex
 from src.accounts import AccountNotConfirmed
 from src.adb_client import (AdbClient, AdbConnectionError, AdbError, AdbTimeoutError, AppNotInFrontError,
                             is_network_transport)
@@ -21,6 +22,7 @@ from src.phone_lock import PhoneBusyError, phone_lock
 from src.run_logger import logged_failures, make_run_logger
 from flows.gifts import SendGiftFlow
 from flows.items import ItemCleanup, ItemPreview
+from flows.pokedex import PokedexReader
 
 
 def cmd_devices(args, adb):
@@ -150,6 +152,38 @@ def cmd_items(args, adb):
         sys.exit(3)
 
 
+def cmd_pokedex(args, adb):
+    try:
+        types = [pokedex.type_called(text) for text in args.type or ("pokemon", "shiny", "lucky")]
+    except ValueError as e:
+        sys.exit(str(e))
+    log = make_run_logger(prefix="pokedex")
+    adb.log = log
+    adb.require_device()
+    log(f"Device {adb.serial} via {adb.transport}")
+    if problem := devices.not_ready(adb):
+        sys.exit(problem)
+    reader = PokedexReader(adb, types, account=args.account, log=log)
+    stopped = None
+    with logged_failures(log):
+        try:
+            with phone_lock(adb.serial, "a Pokedex reading", log=log):
+                try:
+                    reader.run()
+                except (AccountNotConfirmed, AppNotInFrontError, AdbConnectionError, AdbTimeoutError) as e:
+                    stopped = e
+                except Exception:
+                    reader.save_failure_shot()
+                    raise
+        except PhoneBusyError as e:
+            stopped = e
+    if stopped:
+        log(f"Stopped: {stopped}.")
+        sys.exit(3)
+    if reader.problems:
+        sys.exit(1)
+
+
 def cmd_gift_report(args, adb):
     stats = gift_history.summarize()
     if not stats:
@@ -197,6 +231,12 @@ def build_parser():
     items.add_argument("--unattended", action="store_true",
                        help="For the watchdog: the name on the map has to read exactly as --account")
 
+    dex = sub.add_parser("pokedex", help="Save which Pokemon are caught to data/pokedex. Only looks")
+    dex.add_argument("--type", action="append", metavar="TYPE",
+                     help="pokemon, shiny, lucky, xxl, xxs, shadow, purified or 100 (can be given more than once; "
+                          "default: the first three)")
+    dex.add_argument("--account", default=None, help="Account name, instead of reading it off the map")
+
     report = sub.add_parser("gift-report", help="Show per-friend gift history (who never receives vs who receives most)")
     report.add_argument("--sort", choices=["skipped", "most"], default="skipped",
                          help="'skipped' (default) surfaces friends most often skipped first -- removal candidates. "
@@ -216,6 +256,7 @@ def main():
         "tap": cmd_tap,
         "gifts": cmd_gifts,
         "items": cmd_items,
+        "pokedex": cmd_pokedex,
         "gift-report": cmd_gift_report,
     }
     handlers[args.command](args, adb)
