@@ -7,7 +7,7 @@ import numpy as np
 
 from flows import items as flow
 from src import discard_window, item_limits
-from src.adb_client import PhoneTouchedError
+from src.adb_client import AdbConnectionError, PhoneTouchedError
 from src.discard_window import Window
 from src.item_bag import Item, key
 
@@ -159,9 +159,10 @@ class CleaningUp(unittest.TestCase):
         with self.assertRaises(flow.BagMoved):
             self.clean(Game(self, BAG, KEEP))
 
-    def clean(self, game, only=None):
+    def clean(self, game, **options):
         with mock.patch.object(flow, "GiftStateMachine"):
-            run = flow.ItemCleanup(game, account="A", log=lambda m: None, only=only)
+            run = flow.ItemCleanup(game, account="A", log=lambda m: None, **options)
+        self.run_ = run
         run.open_bag = lambda: bool(setattr(game, "top", 0))
         run.close_bag = mock.Mock()
         run._still_page = lambda: (setattr(self, "before", getattr(self, "now", 0)), setattr(self, "now", game.top),
@@ -307,6 +308,37 @@ class CleaningUp(unittest.TestCase):
                 self.clean(game)
             self.assertEqual(game.said_yes, [])
             self.assertEqual(game.taps, tap - 1)
+            self.assertIsNone(self.run_.unchecked)
+
+    def test_the_link_drops_right_after_yes(self):
+        game = Game(self, {"Great Ball": 295}, {"greatball": 290})
+        items = game.items
+
+        def gone():
+            if game.said_yes:
+                raise AdbConnectionError("gone")
+            return items()
+        game.items = gone
+        with self.assertRaises(AdbConnectionError):
+            self.clean(game)
+        self.assertEqual(self.run_.unchecked, "Great Ball")
+        game.items = lambda: [i._replace(count=None) for i in items()] if game.said_yes else items()
+        game.bag, game.said_yes = {"Great Ball": 295}, []
+        self.clean(game)
+        self.assertEqual(self.run_.unchecked, "Great Ball")
+        self.clean(Game(self, BAG, KEEP))
+        self.assertIsNone(self.run_.unchecked)
+
+    def test_unattended_takes_the_exact_name(self):
+        self.still_on = mock.Mock(side_effect=AssertionError("not strict enough"))
+        with mock.patch.object(flow.accounts, "check_exactly", side_effect=flow.accounts.AccountNotConfirmed("B")):
+            game = Game(self, BAG, KEEP)
+            with self.assertRaises(flow.accounts.AccountNotConfirmed):
+                self.clean(game, unattended=True)
+        self.assertEqual(game.taps, 0)
+        with mock.patch.object(flow.accounts, "check_exactly"):
+            self.clean(game, unattended=True)
+        self.assertEqual(len(game.said_yes), 6)
 
     def test_holds_never_overshoot(self):
         for steps in range(flow.TAP_STEPS + 1, 9000, 7):

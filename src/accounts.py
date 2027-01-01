@@ -10,6 +10,7 @@ guessed, because everything a gift run records is filed under it.
 
 import difflib
 import time
+from collections import Counter
 
 from src import account_ocr, config, jsonfile
 
@@ -130,8 +131,8 @@ class AccountTracker:
             self.current = None
             self.ask(name, screenshot)
 
-    def for_gifts(self):
-        """(account to run gifts as, None), or (None, why not)."""
+    def confirmed(self):
+        """(account on the phone right now, None), or (None, why not)."""
         if self.current is None:
             return None, "the account on this phone isn't confirmed yet"
         if self.pending:
@@ -139,6 +140,13 @@ class AccountTracker:
         if not self.read:
             # Somebody may have switched accounts since it was last readable.
             return None, "couldn't read the account name just now"
+        return self.current, None
+
+    def for_gifts(self):
+        """(account to run gifts as, None), or (None, why not)."""
+        account, why_not = self.confirmed()
+        if why_not:
+            return None, why_not
         if not self.load().get(self.current, {}).get("gifts"):
             return None, f"gifts are off for {self.current}"
         return self.current, None
@@ -197,3 +205,28 @@ def check_still_on(expected, capture, log=print, tries=4, wait_s=3, sleep=time.s
             break
     raise AccountNotConfirmed(f"this run was for {expected}, but after the interruption the phone shows "
                               f"{read or 'a name that could not be read'}")
+
+
+def check_exactly(expected, capture, tries=12, wait_s=3, sleep=time.sleep):
+    """Raises AccountNotConfirmed unless the overworld that capture() shows
+    reads as exactly `expected` (or a misreading the user confirmed), on three
+    captures and more often than as anything like it. match() also takes names
+    a letter or two off, so an account that isn't on the list can pass for
+    one that is; that's not good enough for what can't be undone."""
+    names = [expected, *load().get(expected, {}).get("aliases", [])]
+    captures, exact, similar = 0, 0, Counter()
+    for attempt in range(tries):
+        if attempt:
+            sleep(wait_s)
+        before = exact
+        for text in (t for texts in account_ocr.read_name_candidates(capture()) for t in texts):
+            word = (account_ocr.name_in(text) or "").lower()
+            if word in {n.lower() for n in names}:
+                exact += 1
+            elif any(likeness(word, n) >= MATCH_RATIO for n in names):
+                similar[word] += 1
+        captures += exact > before
+        if captures >= 3 and exact > max(similar.values(), default=0):
+            return
+    raise AccountNotConfirmed(f"the name on the map didn't clearly read as {expected} "
+                              f"({exact} times exactly; also {dict(similar.most_common(3))})")

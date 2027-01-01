@@ -30,7 +30,7 @@ Only Windows, and only the game in English, has been used.
 - **Checks new screen sizes.** Before using a phone with a new size, it walks from the map to a friend's card and back, checking every step. Nothing is sent or opened.
 - **Knows which account it's on.** Reads the trainer name off the map, so accounts can move between phones. For a new name it asks you first; nothing is sent or saved until you confirm.
 - **Scans your friends list.** Records hearts, lucky friends and waiting gifts over time. It only scrolls and never opens a friend.
-- **Cleans out your item bag.** You say how many of an item to keep, from potions to TMs and evolution items, and it throws away the rest. Items without a number are never touched. It shows you a preview unless you ask for the real thing, and checks the item and amount on screen before each YES. **Thrown-away items can't be recovered.**
+- **Cleans out your item bag.** You say how many of an item to keep, from potions to TMs and evolution items, and it throws away the rest. Items without a number are never touched. It shows you a preview unless you ask for the real thing, and checks the item and amount on screen before each YES. The watchdog can do it every few days, if you switch that on. **Thrown-away items can't be recovered.**
 
 ## Setup
 
@@ -78,6 +78,7 @@ To change things, run these with `.venv\Scripts\python.exe`:
 | `-m tools.items` | Lists those numbers |
 | `run.py --serial SERIAL items` | Reads the item bag and shows what's over. Nothing is thrown away |
 | `run.py --serial SERIAL items --throw-away` | Really throws it away (`--only "Great Ball"`: just that item) |
+| `-m tools.items auto 3 --account NAME` | Lets the watchdog throw it away for that account, at most every 3 days, right after a gift run (`auto off`: never). It's off until you do this. If one fails, there are no more until you switch it on again or a cleanup by hand works |
 
 ## Your data
 
@@ -110,6 +111,7 @@ No phone is needed. A few tests compare against your own saved scans and skip wi
 | `flows/gifts.py` | Decides who to send to and when to stop |
 | `flows/items.py` | Reads the item bag and throws away what's over your numbers |
 | `src/gift_state_machine.py` | Moves between screens and checks where each tap landed |
+| `src/cleanup_schedule.py` | Remembers when each account's bag is due |
 | `src/popup_guard.py` | Decides when it's safe to close something |
 | `src/autocalibrate.py` | Checks a new screen size before it's used |
 | `src/accounts.py` | Works out which account is on a phone |
