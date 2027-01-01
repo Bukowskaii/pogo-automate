@@ -12,6 +12,13 @@
 // Google auth of its own -- the URL itself (long, unguessable) is the
 // only thing gating access, which is the standard tradeoff for this
 // kind of personal single-sheet webhook.
+//
+// It also keeps one tab per Pokedex type ("Pokedex Shiny", ...) up to date
+// for tools/pokedex_sheet.py. Those are the only tabs it creates, and it
+// writes to nothing but them and "Friendship Logging".
+//
+// After changing this script: Deploy > Manage deployments > the pencil >
+// Version "New version" > Deploy. That keeps the same URL.
 
 // [Sheet column header, JSON field name from Python]
 var FIELDS = [
@@ -29,9 +36,81 @@ var FIELDS = [
   ["Account", "account"]   // OCR'd trainer name -- device and account aren't reliably 1:1
 ];
 
+// Type as the game writes it -> its tab.
+var POKEDEX_TABS = {
+  "POK\u00c9MON": "Pokedex Normal",
+  "SHINY": "Pokedex Shiny",
+  "LUCKY": "Pokedex Lucky",
+  "XXL": "Pokedex XXL",
+  "XXS": "Pokedex XXS",
+  "SHADOW": "Pokedex Shadow",
+  "PURIFIED": "Pokedex Purified",
+  "100%": "Pokedex 100%"
+};
+var POKEDEX_SIZE = 1025;
+var POKEDEX_HEADER = ["Number", "Pokemon", "Region", "State"];
+
+function answer(fields) {
+  return ContentService.createTextOutput(JSON.stringify(fields))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// Lets the PC see whether the deployed version knows the Pokedex. An older
+// one would take its data for a friend and add an empty row.
+function doGet() {
+  return answer({status: "ok", pokedex: Object.keys(POKEDEX_TABS)});
+}
+
+function savePokedex(data) {
+  var name = POKEDEX_TABS.hasOwnProperty(data.type) ? POKEDEX_TABS[data.type] : null;
+  if (!name) return {status: "error", message: "unknown type " + data.type};
+  var rows = data.rows;
+  // The whole list, 1 and up, so nothing old can be left below it.
+  var fits = Array.isArray(rows) && rows.length === POKEDEX_SIZE && data.account && rows.every(function(r, i) {
+    return Array.isArray(r) && r.length === POKEDEX_HEADER.length && r[0] === i + 1;
+  });
+  if (!fits) return {status: "error", message: "incomplete data"};
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var book = SpreadsheetApp.getActiveSpreadsheet();
+    for (var type in POKEDEX_TABS) {
+      var tab = book.getSheetByName(POKEDEX_TABS[type]);
+      var owner = tab && tab.getLastRow() > 0 ? tab.getRange(1, 6).getValue() : "";
+      if (owner && owner !== data.account) {
+        return {status: "error", message: "the tab " + POKEDEX_TABS[type] + " belongs to " + owner};
+      }
+    }
+    var sheet = book.getSheetByName(name);
+    if (sheet && sheet.getLastRow() > 0) {
+      var top = sheet.getRange(1, 1, 1, 7).getValues()[0];
+      var numbers = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), 1).getValues();
+      if (POKEDEX_HEADER.some(function(title, i) { return top[i] !== title; }) ||
+          numbers.length < POKEDEX_SIZE ||
+          numbers.some(function(r, i) { return r[0] !== (i < POKEDEX_SIZE ? i + 1 : ""); })) {
+        return {status: "error", message: "the tab " + name + " holds something else"};
+      }
+    }
+    if (!sheet) sheet = book.insertSheet(name, book.getNumSheets());
+    var room = sheet.getMaxRows();  // a new tab has 1000 rows
+    if (room < rows.length + 1) sheet.insertRowsAfter(room, rows.length + 1 - room);
+    sheet.getRange(1, 1, rows.length + 1, POKEDEX_HEADER.length).setValues([POKEDEX_HEADER].concat(rows));
+    // F1 and G1: whose it is and when it was read. Cut off before this, the
+    // tab has no owner yet, and the next upload may still fill it.
+    sheet.getRange(1, 6, 1, 2).setValues([[data.account, data.read]]);
+    sheet.setFrozenRows(1);
+    SpreadsheetApp.flush();
+    return {status: "ok", tab: name, rows: rows.length};
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doPost(e) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Friendship Logging");
   var data = JSON.parse(e.postData.contents);
+  if (data.kind === "pokedex") return answer(savePokedex(data));
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Friendship Logging");
 
   // Always enforce the header row (not just when the sheet is empty) --
   // otherwise rows from an earlier column layout leave a stale header
@@ -45,6 +124,5 @@ function doPost(e) {
   });
   sheet.appendRow(row);
 
-  return ContentService.createTextOutput(JSON.stringify({status: "ok"}))
-    .setMimeType(ContentService.MimeType.JSON);
+  return answer({status: "ok"});
 }
