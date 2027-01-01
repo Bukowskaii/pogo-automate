@@ -155,12 +155,22 @@ class Book(unittest.TestCase):
 
     def test_check(self):
         states = dict.fromkeys(pokedex.LIST_ORDER, MISSING) | {1: CAUGHT, 2: SEEN, 152: CAUGHT}
-        self.assertIsNone(pokedex.check(states, 2, {"KANTO": {1}, "JOHTO": {1}, "HOENN": {0}}))
-        self.assertIn("KANTO", pokedex.check(states, 2, {"KANTO": {2}}))
-        self.assertIn("read as 1 and 2", pokedex.check(states, 2, {"KANTO": {1, 2}}))
-        self.assertIn("says 3 caught", pokedex.check(states, 3, {}))
+        counts = dict.fromkeys(REGIONS, {0}) | {"KANTO": {1}, "JOHTO": {1}}
+        self.assertIsNone(pokedex.check(states, 2, counts))
+        self.assertIn("KANTO", pokedex.check(states, 2, counts | {"KANTO": {2}}))
+        self.assertIn("read as 1 and 2", pokedex.check(states, 2, counts | {"KANTO": {1, 2}}))
+        self.assertIn("says 3 caught", pokedex.check(states, 3, counts))
+
+        # A region without a count: the total makes up for one, not for two.
+        del counts["KANTO"]
+        self.assertIsNone(pokedex.check(states, 2, counts))
+        self.assertIn("says 3 caught", pokedex.check(states, 3, counts))
+        del counts["HISUI"]
+        self.assertIn("KANTO and HISUI couldn't be read", pokedex.check(states, 2, counts))
+        unlisted = states | dict.fromkeys(REGIONS["HISUI"], NOT_LISTED)
+        self.assertIsNone(pokedex.check(unlisted, 2, counts))
         del states[7]
-        self.assertIn("couldn't be read: 7", pokedex.check(states, 2, {}))
+        self.assertIn("couldn't be read: 7", pokedex.check(states, 2, counts))
 
     def test_save_and_load(self):
         states = dict.fromkeys(pokedex.LIST_ORDER, MISSING)

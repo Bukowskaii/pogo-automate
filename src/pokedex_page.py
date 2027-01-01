@@ -298,7 +298,7 @@ def read_count(label):
             text += "/"
         else:
             return None
-    found = re.fullmatch(r"(\d+)(?:/(\d+))?", text)
+    found = re.fullmatch(r"(\d{1,3})(?:/(\d{1,3}))?", text)
     return int(found[1]) if found and int(found[1]) <= int(found[2] or found[1]) else None
 
 

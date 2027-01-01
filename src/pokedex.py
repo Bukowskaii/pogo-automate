@@ -78,6 +78,12 @@ def check(states, total, by_region):
         found = sum(n in REGIONS[region] for n in caught)
         if found != count:
             return f"the game says {count} in {region}, but {found} were found"
+    # The total makes up for one region without a count, but between two of
+    # them mistakes could cancel out.
+    uncounted = [region for region, numbers in REGIONS.items()
+                 if region not in by_region and any(states[n] != NOT_LISTED for n in numbers)]
+    if len(uncounted) > 1:
+        return f"the game's counts for {' and '.join(uncounted)} couldn't be read"
     if len(caught) != total:
         return f"the game says {total} caught, but {len(caught)} were found"
     return None
