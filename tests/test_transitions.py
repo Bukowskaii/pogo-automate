@@ -413,18 +413,19 @@ class WakeAndSettleTests(unittest.TestCase):
         self.assertEqual(len(presses), 1)
         self.assertEqual(sm.adb.taps, [])
 
-    def test_the_startup_warning_is_acknowledged(self):
-        nav = FakeNav("safety_warning", frame=np.full((2400, 1080, 3), 128, np.uint8))
-        sm = make_sm(nav)
-        tapped = []
+    def test_warnings_are_acknowledged(self):
+        for screen in ("safety_warning", "weather_warning"):
+            nav = FakeNav(screen, frame=np.full((2400, 1080, 3), 128, np.uint8))
+            sm = make_sm(nav)
+            tapped = []
 
-        def tap(name, **kw):
-            tapped.append(name)
-            nav.current = "overworld"
-            return True
-        sm._tap_template = tap
-        self.assertEqual(sm.ensure_overworld(), "overworld")
-        self.assertEqual(tapped, ["safety_warning_ok"])
+            def tap(name, **kw):
+                tapped.append(name)
+                nav.current = "overworld"
+                return True
+            sm._tap_template = tap
+            self.assertEqual(sm.ensure_overworld(), "overworld")
+            self.assertEqual(tapped, [f"{screen}_ok"])
 
     def test_eggs_ready_to_hatch_are_hatched(self):
         nav = FakeNav("eggs_ready", frame=np.full((2400, 1080, 3), 128, np.uint8))

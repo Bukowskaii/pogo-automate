@@ -350,8 +350,9 @@ class GiftStateMachine:
         # The sort menu's own X (bottom-right) is the solid style --
         # confirmed live: 0.914 there. Closing it changes nothing.
         "friends_sort_menu": ("close_x_icon_solid", "template"),
-        # Startup warning; OK is its only button.
+        # Startup and weather warnings; each has only this one button.
         "safety_warning": ("safety_warning_ok", "template"),
+        "weather_warning": ("weather_warning_ok", "template"),
     }
 
     def _settled_state(self, attempts=5, interval=0.4):

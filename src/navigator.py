@@ -45,8 +45,7 @@ class Navigator:
         hits = []
         for attempt in range(retries + 1):
             img = screenshot if screenshot is not None else self.capture()
-            hits = [name for name, anchors in screens.SCREENS.items()
-                    if any(self._anchor_matches(img, anchor) for anchor in anchors)]
+            hits = [name for name in screens.SCREENS if self.matches(img, name)]
             if not hits:
                 # Native scale found nothing at all -- before concluding
                 # "unrecognized screen", retry with a scale sweep. Confirmed
@@ -56,8 +55,7 @@ class Navigator:
                 # paid on the already-rare "nothing matched" case, so this
                 # doesn't reintroduce the per-anchor slowdown that made
                 # scale search a bad DEFAULT for every identify() call.
-                hits = [name for name, anchors in screens.SCREENS.items()
-                        if any(self._anchor_matches(img, anchor, scales=SCALE_SEARCH) for anchor in anchors)]
+                hits = [name for name in screens.SCREENS if self.matches(img, name, scales=SCALE_SEARCH)]
             if len(hits) <= 1:
                 return hits[0] if hits else None
             if attempt < retries:
@@ -68,8 +66,12 @@ class Navigator:
         """Whether `img` looks like one specific screen. Cheap next to
         identify(), which has to rule out every OTHER registered screen
         as well."""
-        return any(self._anchor_matches(img, anchor, scales=scales)
-                   for anchor in screens.SCREENS[screen_name])
+        if not any(self._anchor_matches(img, anchor, scales=scales)
+                   for anchor in screens.SCREENS[screen_name]):
+            return False
+        # Always swept: missing one of these would mean tapping the map under it.
+        return screen_name != "overworld" or not any(
+            self.matches(img, card, scales=SCALE_SEARCH) for card in screens.CARDS_OVER_BRIGHT_MAP)
 
     def identify_among(self, candidates, screenshot=None, scales=None):
         """Like identify(), but only asks "is it one of THESE screens?".

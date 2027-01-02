@@ -22,12 +22,14 @@ sys.path.insert(0, str(ROOT))
 from src import phone_lock as phone_lock_module  # noqa: E402
 from src import evidence  # noqa: E402
 from src import popup_guard  # noqa: E402
+from src import template_matcher  # noqa: E402
 from src import app_focus  # noqa: E402
 from src.adb_client import AdbClient, AdbError, AppNotInFrontError, PhoneTouchedError, ScreenSize  # noqa: E402
 from src.app_focus import AppWaiter  # noqa: E402
 from src.navigator import Navigator  # noqa: E402
 from src.phone_lock import PhoneBusyError, phone_lock  # noqa: E402
 from src.popup_guard import AMBIGUOUS, MAX_ATTEMPTS, PopupGuard, find_close_button  # noqa: E402
+from src.screens import SCREENS  # noqa: E402
 from tools.goplus_watchdog import GIFT_RUN_COOLDOWN_S, RECONNECT_CONFIRM_S, RETRY_WINDOW_S, GiftRunner, ReconnectMonitor, check_once  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -244,10 +246,11 @@ class PopupGuardTests(unittest.TestCase):
         self.assertEqual(len(logs), 2)
         self.assertEqual(len(list(self.shots.glob("goplus_FAKE_*.png"))), 1)
 
-    def test_the_startup_warning_never_gets_back(self):
-        phone = self.dead_x(back_works=True, screen="safety_warning")
-        self.checks(self.guard(phone), phone, 60)
-        self.assertEqual(phone.backs, 0)
+    def test_the_warnings_never_get_back(self):
+        for screen in ("safety_warning", "weather_warning"):
+            phone = self.dead_x(back_works=True, screen=screen)
+            self.checks(self.guard(phone), phone, 60)
+            self.assertEqual(phone.backs, 0, screen)
 
     def test_a_card_that_keeps_moving_is_still_screenshotted(self):
         phone = self.dead_x(back_works=False)
@@ -417,6 +420,56 @@ class MapBehindCardTests(unittest.TestCase):
         self.assertIsNone(find_close_button(img))
         card = cv2.imread(str(FIXTURES / "weekly_challenge_1080x2340.png"))
         self.assertIsNone(find_close_button(card, "safety_warning"))
+
+    def test_the_weather_warning_is_not_the_map(self):
+        img = cv2.imread(str(FIXTURES / "weather_warning_1080x2400.png"))
+        nav = Navigator(None)
+        self.assertEqual(nav.identify(screenshot=img), "weather_warning")
+        # The map's own anchor still matches, at full brightness.
+        self.assertTrue(nav._anchor_matches(img, SCREENS["overworld"][0]))
+        self.assertIsNone(nav.identify_among(("overworld", "eggs_ready"), screenshot=img))
+        x, y = find_close_button(img, "weather_warning").center
+        self.assertAlmostEqual(x, 540, delta=10)
+        self.assertAlmostEqual(y, 1593, delta=10)
+        self.assertIsNone(find_close_button(img))
+
+    def test_either_mark_of_the_weather_warning_will_do(self):
+        for top, bottom in ((860, 1035), (1515, 1670)):
+            img = cv2.imread(str(FIXTURES / "weather_warning_1080x2400.png"))
+            img[top:bottom, 300:780] = 90
+            self.assertEqual(Navigator(None).identify(screenshot=img), "weather_warning")
+
+    def test_a_weather_warning_drawn_bigger_is_not_the_map_either(self):
+        img = cv2.imread(str(FIXTURES / "weather_warning_1080x2400.png"))
+        for (y1, y2, x1, x2) in ((860, 1035, 440, 640), (1565, 1625, 405, 665)):
+            big = cv2.resize(img[y1:y2, x1:x2], None, fx=1.2, fy=1.2)
+            top, left = (y1 + y2 - big.shape[0]) // 2, (x1 + x2 - big.shape[1]) // 2
+            img[top:top + big.shape[0], left:left + big.shape[1]] = big
+        nav = Navigator(None)
+        with mock.patch.dict(template_matcher._SCALE_HINTS, clear=True), \
+                mock.patch.object(template_matcher, "_save_scale_hint"):
+            self.assertFalse(any(nav._anchor_matches(img, a) for a in SCREENS["weather_warning"]))
+            self.assertFalse(nav.matches(img, "overworld"))
+            template_matcher._SCALE_HINTS.clear()
+            self.assertEqual(nav.identify(screenshot=img), "weather_warning")
+
+    def test_hatching_that_ends_under_the_weather_warning_is_over(self):
+        nav, now = mock.Mock(), [0.0]
+        nav.capture.return_value = np.full((2400, 1080, 3), 90, np.uint8)
+        nav.identify_among.side_effect = lambda names, **kw: "weather_warning" if "weather_warning" in names else None
+
+        def sleep(seconds):
+            now[0] += seconds
+        self.assertTrue(popup_guard.hatch_eggs(mock.Mock(), nav, lambda m: None, lambda: now[0], sleep))
+        self.assertLess(now[0], 10)
+
+    def test_no_reconnect_tap_under_the_weather_warning(self):
+        img = cv2.imread(str(FIXTURES / "weather_warning_1080x2400.png"))
+        adb = mock.Mock()
+        adb.screencap_bgr.return_value = img
+        screen, goplus = check_once(adb, Navigator(adb, log=lambda m: None), mock.Mock(), lambda m: None)
+        self.assertEqual((screen, goplus), ("weather_warning", None))
+        adb.tap.assert_not_called()
 
     def test_the_open_map_still_is(self):
         self.assertEqual(self.read("overworld_1080x2340.png"), ("overworld", False, None))
