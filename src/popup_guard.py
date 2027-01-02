@@ -77,10 +77,12 @@ TEAL_X_REGION = (0.38, 0.80, 0.62, 0.97)
 # Looked for only on a card with no X.
 MAYBE_LATER = "maybe_later"
 MAYBE_LATER_REGION = (0.2, 0.6, 0.8, 0.9)
-# The startup warning's only button. "OK" is looked for on this one screen
-# and never on an unknown card.
-SAFETY_WARNING = "safety_warning"
-WARNING_OK_REGION = (0.2, 0.6, 0.8, 0.9)
+# Warnings with one button and no X: screen -> (button, where). Each button
+# is looked for on its own screen and never on an unknown card.
+WARNING_BUTTONS = {
+    "safety_warning": ("safety_warning_ok", (0.2, 0.6, 0.8, 0.9)),
+    "weather_warning": ("weather_warning_ok", (0.2, 0.55, 0.8, 0.8)),
+}
 
 MAX_TAPS = 6  # deepest known stack is confirm > picker > friend > list > map
 MAX_ATTEMPTS = 3  # per stall; after that leave it for a human
@@ -110,8 +112,9 @@ EGGS_READY = "eggs_ready"
 
 
 def find_close_button(img, screen=None):
-    if screen == SAFETY_WARNING:
-        return find(img, "safety_warning_ok", region=WARNING_OK_REGION, scales=SCALE_SEARCH)
+    if screen in WARNING_BUTTONS:
+        name, region = WARNING_BUTTONS[screen]
+        return find(img, name, region=region, scales=SCALE_SEARCH)
     region = CLOSE_REGION_BY_SCREEN.get(screen, CLOSE_REGION)
     hits = [m for m in (find(img, t, threshold=CLOSE_THRESHOLD, region=region) for t in CLOSE_TEMPLATES) if m]
     if hits:
@@ -157,7 +160,7 @@ def hatch_eggs(adb, nav, log, clock=time.monotonic, sleep=time.sleep):
     while clock() - start < HATCH_TIMEOUT_S:
         sleep(HATCH_POLL_S)
         img = nav.capture()
-        seen = nav.identify_among(("overworld", EGGS_READY), screenshot=img)
+        seen = nav.identify_among(("overworld", "weather_warning", EGGS_READY), screenshot=img)
         if seen == EGGS_READY:
             if clock() - start > HATCH_TAP_MISSED_S:
                 log("  still on the eggs screen -- the tap didn't register")
@@ -318,7 +321,7 @@ class PopupGuard:
                 last_tap = hatch_started
                 before = None
                 continue
-            elif ignored == IGNORED_TAPS and read_screen(self.nav, img) != SAFETY_WARNING:
+            elif ignored == IGNORED_TAPS and read_screen(self.nav, img) not in WARNING_BUTTONS:
                 self.log(f"  popup guard: the X ignored {ignored} taps -- pressing Back")
                 self.adb.back()
             else:

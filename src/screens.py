@@ -122,4 +122,15 @@ SCREENS = {
         ("screen_safety_warning", (0.0, 0.4, 1.0, 0.7)),
         ("screen_safety_warning_walker", (0.2, 0.2, 0.8, 0.6)),
     ],
+    # "Weather warning", over the map, with only an "I AM SAFE" button: seen
+    # on the FE 2027-01-02, where it blocked every reconnect tap. Either the
+    # "!" in its triangle or the button will do: <=0.62 on 734 other captures.
+    "weather_warning": [
+        ("screen_weather_warning", (0.3, 0.3, 0.7, 0.5)),
+        ("weather_warning_ok", (0.2, 0.55, 0.8, 0.8)),
+    ],
 }
+
+# Cards that leave the map behind them at full brightness, so the overworld's
+# own anchor still matches. With one of these up, it isn't the overworld.
+CARDS_OVER_BRIGHT_MAP = ("weather_warning",)
